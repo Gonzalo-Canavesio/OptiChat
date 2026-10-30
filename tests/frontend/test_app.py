@@ -1,5 +1,3 @@
-"""The app must switch between chat and settings, and stay blocked until set up."""
-
 from functools import partial
 from pathlib import Path
 

@@ -14,22 +14,24 @@ class BackendError(Exception):
     """The backend rejected or failed a request; the message is meant for the user."""
 
 
-def _raise_for_error(response: httpx.Response) -> None:
-    if response.is_success:
-        return
+def _error_message(response: httpx.Response) -> str:
     try:
-        detail = response.json().get("detail")
+        body = response.json()
     except ValueError:
-        detail = None
-    raise BackendError(detail if isinstance(detail, str) else response.text[:300])
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, str) else response.text[:300]
 
 
 def _request(method: str, path: str, **kwargs) -> Any:
     try:
         response = _client.request(method, path, **kwargs)
+    except httpx.ReadTimeout as e:
+        raise BackendError("The backend took too long to answer.") from e
     except httpx.HTTPError as e:
         raise BackendError(f"Could not reach the backend at {API_BASE_URL}: {e}") from e
-    _raise_for_error(response)
+    if not response.is_success:
+        raise BackendError(_error_message(response))
     try:
         return response.json()
     except ValueError as e:
