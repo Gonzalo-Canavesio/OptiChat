@@ -7,40 +7,24 @@ import streamlit as st
 from streamlit.proto.Block_pb2 import Block
 from streamlit.testing.v1 import AppTest
 
-from optichat.frontend import api
 from optichat.llm import credentials, profiles
-from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
+from optichat.llm.models import LLMCredential
 from optichat.llm.store import save_items
+from tests.frontend.helpers import PROFILE
 
 APP = str(Path(__file__).parents[2] / "optichat" / "frontend" / "app.py")
 
 CREDENTIAL = LLMCredential(label="Mine", provider="OpenAI", api_key="sk-good")
-AGENT = AgentConfig(credential_label="Mine", llm_model="gpt-4o")
-PROFILE = ProfileConfig(
-    label="Profile",
-    root_agent=AGENT,
-    expert_agent=AGENT,
-    illustrator_agent=AGENT,
-    generator_agent=AGENT,
-)
 
 FIRST_CONNECTION = "Add your first connection"
 FIRST_PROFILE = "Configure your first LLM profile"
 
 
 @pytest.fixture
-def fresh_install(tmp_path, monkeypatch):
+def fresh_install(llm_files, backend):
     """No saved credentials or profiles, and a backend with no chats."""
-    monkeypatch.setattr(credentials, "CREDENTIALS_FILE", tmp_path / "credentials.yaml")
-    monkeypatch.setattr(profiles, "PROFILES_FILE", tmp_path / "profiles.yaml")
-    monkeypatch.setattr(
-        api,
-        "_client",
-        httpx.Client(
-            base_url=api.API_BASE_URL,
-            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[])),
-        ),
-    )
+    _, responses = backend
+    responses["GET /chats"] = httpx.Response(200, json=[])
 
 
 def _save_credential() -> None:

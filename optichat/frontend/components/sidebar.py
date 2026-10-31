@@ -3,7 +3,10 @@ from functools import partial
 import streamlit as st
 
 from optichat.frontend.api import BackendError, fetch_chat, fetch_chats
-from optichat.frontend.components.chat import render_create_chat_dialog
+from optichat.frontend.components.chat import (
+    render_create_chat_dialog,
+    require_profile_and_solver,
+)
 from optichat.frontend.state import (
     AVAILABLE_SOLVERS,
     queue_feedback,
@@ -58,12 +61,8 @@ def render_sidebar() -> None:
         type="primary",
         disabled=locked,
     ):
-        if not state.selected_profile:
-            st.error("Please select an LLM profile in the sidebar first.")
-        if not state.selected_solver:
-            st.error("Please select a solver in the sidebar first.")
-        if state.selected_profile and state.selected_solver:
-            render_create_chat_dialog()
+        if selection := require_profile_and_solver():
+            render_create_chat_dialog(*selection)
 
     try:
         chats = fetch_chats()

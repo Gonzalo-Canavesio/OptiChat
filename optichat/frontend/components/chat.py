@@ -8,6 +8,8 @@ from optichat.frontend.state import (
     ChatInfo,
     ChatMessage,
     PendingChat,
+    PendingPrompt,
+    PyomoSolver,
     main_view_container,
     queue_feedback,
     show_feedback,
@@ -16,12 +18,23 @@ from optichat.frontend.state import (
 from optichat.llm.models import ProfileConfig
 
 
+def require_profile_and_solver() -> tuple[ProfileConfig, PyomoSolver] | None:
+    profile, solver = state.selected_profile, state.selected_solver
+    if profile is None:
+        st.error("Please select an LLM profile in the sidebar first.")
+    if solver is None:
+        st.error("Please select a solver in the sidebar first.")
+    if profile is None or solver is None:
+        return None
+    return profile, solver
+
+
 def _queue_chat_creation(
     model_file: UploadedFile | None,
     data_files: list[UploadedFile] | None,
     model_paper: UploadedFile | None,
     profile: ProfileConfig,
-    solver: str,
+    solver: PyomoSolver,
     chat_name: str,
 ) -> bool:
     if model_file is None:
@@ -56,10 +69,7 @@ def _create_pending_chat(pending: PendingChat) -> None:
 
 
 @st.dialog("Create New Chat", width="medium")
-def render_create_chat_dialog() -> None:
-    if state.selected_profile is None or state.selected_solver is None:
-        return
-
+def render_create_chat_dialog(profile: ProfileConfig, solver: PyomoSolver) -> None:
     with st.form("create_chat_dialog_form", border=False):
         model_file = st.file_uploader(
             "Model file (.py) (Required)",
@@ -91,8 +101,8 @@ def render_create_chat_dialog() -> None:
             model_file=model_file,
             data_files=data_files,
             model_paper=model_paper,
-            profile=state.selected_profile,
-            solver=state.selected_solver,
+            profile=profile,
+            solver=solver,
             chat_name=chat_name,
         ):
             st.rerun()
@@ -103,12 +113,8 @@ def _render_empty_chat_placeholder() -> None:
     st.write(":gray[Start a new chat to begin analyzing an optimization model.]")
     show_feedback("chat")
     if st.button("New Chat", icon=":material/add:", type="primary"):
-        if not state.selected_profile:
-            st.error("Please select an LLM profile in the sidebar first.")
-        if not state.selected_solver:
-            st.error("Please select a solver in the sidebar first.")
-        if state.selected_profile and state.selected_solver:
-            render_create_chat_dialog()
+        if selection := require_profile_and_solver():
+            render_create_chat_dialog(*selection)
 
 
 def _render_chat_message(message: ChatMessage) -> None:
@@ -120,26 +126,14 @@ def _render_chat_message(message: ChatMessage) -> None:
         st.markdown(message["content"])
 
 
-def _render_chat_header(chat: ChatInfo) -> None:
-    st.subheader(chat["name"])
-
-
-def _send_pending_prompt(chat: ChatInfo, prompt: str) -> None:
+def _send_pending_prompt(chat: ChatInfo, pending: PendingPrompt) -> None:
     with st.chat_message("user"):
-        st.markdown(prompt)
-
-    assert state.selected_profile is not None, "No profile selected"
-    assert state.selected_solver is not None, "No solver selected"
+        st.markdown(pending["message"])
 
     try:
         with st.chat_message("assistant"):
             with st.spinner("Analyzing your query, this may take a while..."):
-                state.current_chat = send_message(
-                    chat_id=chat["id"],
-                    message=prompt,
-                    profile_label=state.selected_profile.label,
-                    solver=state.selected_solver,
-                )
+                state.current_chat = send_message(chat_id=chat["id"], **pending)
     except BackendError as e:
         queue_feedback(partial(st.error, f"Failed to send message: {e}"), "chat")
     finally:
@@ -147,12 +141,8 @@ def _send_pending_prompt(chat: ChatInfo, prompt: str) -> None:
     st.rerun()
 
 
-def render_active_chat(prompt: str | None) -> None:
-    chat = state.current_chat
-    if not chat:
-        return
-
-    _render_chat_header(chat)
+def _render_active_chat(chat: ChatInfo, prompt: str | None) -> None:
+    st.subheader(chat["name"])
     for msg in chat.get("messages", []):
         _render_chat_message(msg)
 
@@ -160,21 +150,15 @@ def render_active_chat(prompt: str | None) -> None:
 
     if state.pending_prompt is not None:
         _send_pending_prompt(chat, state.pending_prompt)
-        return
-
-    if prompt:
-        if not state.selected_profile:
-            st.error("Please select an LLM profile in the sidebar first.")
-        if not state.selected_solver:
-            st.error("Please select a solver in the sidebar first.")
-
-        if state.selected_profile and state.selected_solver:
-            state.pending_prompt = prompt
-            st.rerun()
+    elif prompt and (selection := require_profile_and_solver()):
+        profile, solver = selection
+        state.pending_prompt = PendingPrompt(
+            message=prompt, profile_label=profile.label, solver=solver
+        )
+        st.rerun()
 
 
 def _render_chat_input() -> str | None:
-    # Called outside any container so it stays pinned to the bottom of the page.
     return st.chat_input(
         "Waiting for the response..."
         if state.is_waiting_response
@@ -188,10 +172,10 @@ def render_chat_view() -> None:
         _render_chat_input()
         with main_view_container("pending_chat"):
             _create_pending_chat(state.pending_chat)
-    elif state.current_chat is not None:
+    elif (chat := state.current_chat) is not None:
         prompt = _render_chat_input()
-        with main_view_container(f"chat_{state.current_chat['id']}"):
-            render_active_chat(prompt)
+        with main_view_container(f"chat_{chat['id']}"):
+            _render_active_chat(chat, prompt)
     else:
         with main_view_container("no_chat"):
             _render_empty_chat_placeholder()

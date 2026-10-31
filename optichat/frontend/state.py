@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 from typing import Literal, NotRequired, TypedDict, get_args
 
 import streamlit as st
@@ -19,7 +20,7 @@ FeedbackSlot = Literal["page", "sidebar", "chat"]
 class ChatMessage(TypedDict):
     role: Literal["user", "assistant"]
     content: str
-    thought: NotRequired[str | None]
+    thought: NotRequired[str]
 
 
 class ChatInfo(TypedDict):
@@ -37,22 +38,26 @@ class PendingChat(TypedDict):
     chat_name: str
 
 
+class PendingPrompt(TypedDict):
+    message: str
+    profile_label: str
+    solver: str
+
+
 class SessionStateManager:
     def initialize(self) -> None:
-        if "current_view" not in st.session_state:
-            st.session_state["current_view"] = "chat"
-        if "current_chat" not in st.session_state:
-            st.session_state["current_chat"] = None
-        if "feedback" not in st.session_state:
-            st.session_state["feedback"] = {slot: [] for slot in get_args(FeedbackSlot)}
-        if "pending_prompt" not in st.session_state:
-            st.session_state["pending_prompt"] = None
-        if "pending_chat" not in st.session_state:
-            st.session_state["pending_chat"] = None
-        if "main_view_id" not in st.session_state:
-            st.session_state["main_view_id"] = None
-        if "main_view_slot" not in st.session_state:
-            st.session_state["main_view_slot"] = 0
+        defaults = {
+            "current_view": "chat",
+            "current_chat": None,
+            "feedback": {slot: [] for slot in get_args(FeedbackSlot)},
+            "pending_prompt": None,
+            "pending_chat": None,
+            "main_view_id": None,
+            "main_view_slot": 0,
+        }
+        for key, value in defaults.items():
+            if key not in st.session_state:
+                st.session_state[key] = value
 
     @property
     def current_view(self) -> ViewType:
@@ -71,11 +76,11 @@ class SessionStateManager:
         st.session_state["current_chat"] = value
 
     @property
-    def pending_prompt(self) -> str | None:
+    def pending_prompt(self) -> PendingPrompt | None:
         return st.session_state["pending_prompt"]
 
     @pending_prompt.setter
-    def pending_prompt(self, value: str | None) -> None:
+    def pending_prompt(self, value: PendingPrompt | None) -> None:
         st.session_state["pending_prompt"] = value
 
     @property
@@ -137,6 +142,10 @@ def configure_page() -> None:
 
 def queue_feedback(feedback: Feedback, slot: FeedbackSlot) -> None:
     st.session_state["feedback"][slot].append(feedback)
+
+
+def queue_success(message: str) -> None:
+    queue_feedback(partial(st.success, message, icon=":material/check_circle:"), "page")
 
 
 def show_feedback(slot: FeedbackSlot) -> None:

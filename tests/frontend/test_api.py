@@ -1,13 +1,8 @@
-import email
-import email.policy
 import json
 
 import httpx
 import pytest
-from streamlit.proto.Common_pb2 import FileURLs
-from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 
-from optichat.frontend import api
 from optichat.frontend.api import (
     BackendError,
     create_chat,
@@ -15,55 +10,7 @@ from optichat.frontend.api import (
     fetch_chats,
     send_message,
 )
-
-
-@pytest.fixture
-def backend(monkeypatch):
-    """Route the client to a handler; returns the requests it received and the
-    responses to give, keyed by "METHOD /path"."""
-    requests: list[httpx.Request] = []
-    responses: dict[str, httpx.Response | Exception] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        response = responses[f"{request.method} {request.url.path}"]
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    monkeypatch.setattr(
-        api,
-        "_client",
-        httpx.Client(base_url=api.API_BASE_URL, transport=httpx.MockTransport(handler)),
-    )
-    return requests, responses
-
-
-def _upload(name: str, content: bytes, mime_type: str = "") -> UploadedFile:
-    """A Streamlit upload; the type is empty when the browser doesn't send one."""
-    record = UploadedFileRec(file_id=name, name=name, type=mime_type, data=content)
-    return UploadedFile(record, FileURLs())
-
-
-def _multipart(request: httpx.Request) -> tuple[dict, list]:
-    """The form fields of a multipart request as {name: value}, and its files as
-    (name, filename, content type, content) in the order they were sent."""
-    message = email.message_from_bytes(
-        b"Content-Type: "
-        + request.headers["content-type"].encode()
-        + b"\r\n\r\n"
-        + request.content,
-        policy=email.policy.HTTP,
-    )
-    fields, files = {}, []
-    for part in message.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if part.get_filename() is None:
-            fields[name] = part.get_content()
-        else:
-            content = part.get_payload(decode=True)
-            files.append((name, part.get_filename(), part.get_content_type(), content))
-    return fields, files
+from tests.frontend.helpers import multipart, uploaded_file
 
 
 def test_fetch_chats_returns_the_backend_list(backend):
@@ -159,19 +106,19 @@ def test_create_chat_uploads_files_and_form_fields(backend):
     responses["POST /chats"] = httpx.Response(200, json={"id": "new"})
 
     result = create_chat(
-        model_file=_upload("model.py", b"print(1)"),
+        model_file=uploaded_file("model.py", b"print(1)"),
         data_files=[
-            _upload("data.csv", b"a,b", "text/csv"),
-            _upload("extra.dat", b"1 2"),
+            uploaded_file("data.csv", b"a,b", "text/csv"),
+            uploaded_file("extra.dat", b"1 2"),
         ],
-        model_paper=_upload("paper.pdf", b"%PDF"),
+        model_paper=uploaded_file("paper.pdf", b"%PDF"),
         profile_label="profile",
         solver="HiGHS",
         chat_name="My chat",
     )
 
     assert result == {"id": "new"}
-    fields, files = _multipart(requests[0])
+    fields, files = multipart(requests[0])
     assert fields == {
         "profile_label": "profile",
         "solver": "HiGHS",
@@ -190,14 +137,14 @@ def test_create_chat_without_data_or_paper_uploads_only_the_model(backend):
     responses["POST /chats"] = httpx.Response(200, json={"id": "new"})
 
     create_chat(
-        model_file=_upload("model.py", b"print(1)"),
+        model_file=uploaded_file("model.py", b"print(1)"),
         data_files=None,
         model_paper=None,
         profile_label="profile",
         solver="HiGHS",
     )
 
-    fields, files = _multipart(requests[0])
+    fields, files = multipart(requests[0])
     assert fields["chat_name"] == ""
     assert files == [("model_file", "model.py", "text/x-python", b"print(1)")]
 
@@ -207,7 +154,9 @@ def test_create_chat_without_data_or_paper_uploads_only_the_model(backend):
     [
         (
             "POST /chats",
-            lambda: create_chat(_upload("model.py", b""), None, None, "p", "HiGHS"),
+            lambda: create_chat(
+                uploaded_file("model.py", b""), None, None, "p", "HiGHS"
+            ),
         ),
         ("POST /chats/7/messages", lambda: send_message("7", "hi", "p", "HiGHS")),
     ],

@@ -41,7 +41,7 @@ def test_initialize_keeps_values_already_set(session, manager):
         "current_view": "settings",
         "current_chat": {"id": "67", "name": "Chat Example"},
         "feedback": {"page": [partial(print, "saved")], "sidebar": [], "chat": []},
-        "pending_prompt": "Solve it",
+        "pending_prompt": {"message": "Solve it"},
         "pending_chat": {"chat_name": "Diet"},
         "main_view_id": "chat_67",
         "main_view_slot": 1,
@@ -51,6 +51,20 @@ def test_initialize_keeps_values_already_set(session, manager):
     manager.initialize()
 
     assert session == already_set
+
+
+def test_each_session_gets_its_own_feedback_queues(monkeypatch, manager):
+    first: dict = {}
+    second: dict = {}
+    for fake in (first, second):
+        monkeypatch.setattr(st, "session_state", fake)
+        manager.initialize()
+
+    monkeypatch.setattr(st, "session_state", first)
+    for slot in ("page", "sidebar", "chat"):
+        queue_feedback(partial(print, "saved"), slot)
+
+    assert second["feedback"] == {"page": [], "sidebar": [], "chat": []}
 
 
 @pytest.mark.parametrize(
@@ -70,7 +84,7 @@ def test_reading_the_state_before_initialize_fails(manager, attribute):
         getattr(manager, attribute)
 
 
-def test_queue_feedback_before_initialize_fails():
+def test_queue_feedback_before_initialize_fails(session):
     with pytest.raises(KeyError):
         queue_feedback(lambda: None, "page")
 
@@ -85,7 +99,7 @@ def test_profile_and_solver_are_none_without_their_widgets(manager):
     [
         ("current_view", "current_view", "settings"),
         ("current_chat", "current_chat", {"id": "1", "name": "Diet"}),
-        ("pending_prompt", "pending_prompt", "Solve it"),
+        ("pending_prompt", "pending_prompt", {"message": "Solve it"}),
         ("pending_chat", "pending_chat", {"chat_name": "Diet"}),
         ("main_view_id", "main_view_id", "chat_1"),
         ("main_view_slot", "main_view_slot", 1),
@@ -106,10 +120,9 @@ def test_properties_read_and_write_their_session_key(
     ("pending_prompt", "pending_chat", "waiting"),
     [
         (None, None, False),
-        ("Solve it", None, True),
+        ({"message": "Solve it"}, None, True),
         (None, {"chat_name": "Diet"}, True),
-        ("Solve it", {"chat_name": "Diet"}, True),
-        ("", None, True),
+        ({"message": "Solve it"}, {"chat_name": "Diet"}, True),
     ],
 )
 def test_is_waiting_response_while_a_prompt_or_chat_is_pending(
@@ -150,13 +163,16 @@ def _feedback_app():
 
     import streamlit as st
 
-    from optichat.frontend.state import queue_feedback, show_feedback, state
+    from optichat.frontend.state import (
+        queue_feedback,
+        queue_success,
+        show_feedback,
+        state,
+    )
 
     state.initialize()
     if st.session_state.get("queue", True):
-        queue_feedback(
-            partial(st.success, "Profile saved", icon=":material/check_circle:"), "page"
-        )
+        queue_success("Profile saved")
         queue_feedback(partial(st.warning, "Connection unused"), "page")
         queue_feedback(partial(st.warning, "Profile unused"), "page")
         queue_feedback(partial(st.error, "Couldn't open this chat"), "sidebar")
