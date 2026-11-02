@@ -1,6 +1,5 @@
 import pytest
 from streamlit.testing.v1 import AppTest
-from streamlit.testing.v1.element_tree import Selectbox, TextInput
 
 from optichat.llm import credentials
 from optichat.llm.credentials import get_llm_credentials
@@ -11,10 +10,13 @@ from optichat.llm.store import save_items
 from tests.frontend.helpers import (
     CREDENTIAL,
     LOCAL,
-    button,
+    RERAN,
+    click_counting_runs,
     dialogs,
     run_app,
+    selectbox,
     successes,
+    text_input,
 )
 
 LONG_KEY = LLMCredential(label="Long", provider="OpenAI", api_key="sk-0123456789abcdef")
@@ -22,9 +24,6 @@ LONG_KEY = LLMCredential(label="Long", provider="OpenAI", api_key="sk-0123456789
 PROVIDER = "LLM Provider (Required)"
 API_KEY = "API Key (Required)"
 LABEL = "Custom Label (Optional)"
-
-# Each click runs the app once, and once more when the form or dialog reruns it.
-RERAN = 2
 
 
 @pytest.fixture(autouse=True)
@@ -48,9 +47,10 @@ def _form_app():
         render_llm_credential_form,
     )
     from optichat.frontend.state import state
+    from tests.frontend.helpers import count_run
 
     state.initialize()
-    st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+    count_run()
     render_llm_credential_form(st.session_state.get("existing_credential"))
 
 
@@ -61,9 +61,10 @@ def _delete_app():
         render_delete_confirmation_llm_credential,
     )
     from optichat.frontend.state import state
+    from tests.frontend.helpers import count_run
 
     state.initialize()
-    st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+    count_run()
     render_delete_confirmation_llm_credential(st.session_state["credential"])
 
 
@@ -71,29 +72,13 @@ def _run_form(existing_credential: LLMCredential | None = None) -> AppTest:
     return run_app(_form_app, existing_credential=existing_credential)
 
 
-def _provider(app: AppTest) -> Selectbox:
-    return next(s for s in app.selectbox if s.label == PROVIDER)
-
-
-def _field(app: AppTest, label: str) -> TextInput:
-    return next(t for t in app.text_input if t.label == label)
-
-
 def _has_field(app: AppTest, label: str) -> bool:
     return any(t.label == label for t in app.text_input)
 
 
 def _choose(app: AppTest, provider: str) -> AppTest:
-    _provider(app).select(provider)
+    selectbox(app, PROVIDER).select(provider)
     return app.run()
-
-
-def _click(app: AppTest, label: str) -> tuple[AppTest, int]:
-    """Click the button with this label; returns the app and how many times it ran."""
-    runs = app.session_state["runs"]
-    button(app, label).click()
-    app = app.run()
-    return app, app.session_state["runs"] - runs
 
 
 def test_a_new_connection_starts_with_no_provider_and_no_api_key_field():
@@ -101,19 +86,19 @@ def test_a_new_connection_starts_with_no_provider_and_no_api_key_field():
 
     assert not app.exception
     assert "Choose your LLM provider" in app.info[0].value
-    provider = _provider(app)
+    provider = selectbox(app, PROVIDER)
     assert provider.options == get_available_provider_names()
     assert provider.value is None
     assert not provider.disabled
     assert not _has_field(app, API_KEY)
-    assert _field(app, LABEL).value == ""
+    assert text_input(app, LABEL).value == ""
 
 
 def test_choosing_a_provider_that_needs_a_key_shows_an_empty_api_key_field():
     app = _choose(_run_form(), "OpenAI")
 
     assert not app.exception
-    api_key = _field(app, API_KEY)
+    api_key = text_input(app, API_KEY)
     assert api_key.value == ""
     assert not api_key.disabled
     assert not app.caption
@@ -128,7 +113,7 @@ def test_choosing_a_provider_without_a_key_says_no_key_is_needed():
 
 
 def test_saving_without_a_provider_asks_for_it(verified):
-    app, runs = _click(_run_form(), "Save")
+    app, runs = click_counting_runs(_run_form(), "Save")
 
     assert not app.exception
     assert [e.value for e in app.error] == [
@@ -144,8 +129,8 @@ def test_saving_without_a_provider_asks_for_it(verified):
 def test_saving_without_an_api_key_asks_for_it(verified, api_key):
     app = _choose(_run_form(), "OpenAI")
 
-    _field(app, API_KEY).input(api_key)
-    app, runs = _click(app, "Save")
+    text_input(app, API_KEY).input(api_key)
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert [e.value for e in app.error] == [
@@ -161,9 +146,9 @@ def test_saving_a_new_connection_trims_its_key_and_shows_the_label_it_was_saved_
 ):
     app = _choose(_run_form(), "OpenAI")
 
-    _field(app, API_KEY).input("  sk-new  ")
-    _field(app, LABEL).input("  Work  ")
-    app, runs = _click(app, "Save")
+    text_input(app, API_KEY).input("  sk-new  ")
+    text_input(app, LABEL).input("  Work  ")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert not app.error
@@ -179,9 +164,9 @@ def test_saving_a_new_connection_trims_its_key_and_shows_the_label_it_was_saved_
 def test_a_new_connection_without_a_label_is_named_after_its_provider(label):
     app = _choose(_run_form(), "OpenAI")
 
-    _field(app, API_KEY).input("sk-new")
-    _field(app, LABEL).input(label)
-    app, _ = _click(app, "Save")
+    text_input(app, API_KEY).input("sk-new")
+    text_input(app, LABEL).input(label)
+    app, _ = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert [c.label for c in get_llm_credentials()] == ["OpenAI"]
@@ -191,7 +176,7 @@ def test_a_new_connection_without_a_label_is_named_after_its_provider(label):
 def test_a_new_connection_to_a_provider_without_a_key_is_saved_without_one():
     app = _choose(_run_form(), "Ollama (Local)")
 
-    app, runs = _click(app, "Save")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert get_llm_credentials() == [
@@ -207,8 +192,8 @@ def test_a_connection_that_fails_verification_is_not_saved(monkeypatch):
     monkeypatch.setattr(credentials, "fetch_agent_models", reject)
     app = _choose(_run_form(), "OpenAI")
 
-    _field(app, API_KEY).input("sk-bad")
-    app, runs = _click(app, "Save")
+    text_input(app, API_KEY).input("sk-bad")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert [e.value for e in app.error] == [
@@ -224,12 +209,12 @@ def test_editing_a_connection_only_lets_its_label_change():
 
     assert not app.exception
     assert "not its provider or API key" in app.info[0].value
-    provider = _provider(app)
+    provider = selectbox(app, PROVIDER)
     assert provider.value == "OpenAI"
     assert provider.disabled
-    api_key = _field(app, API_KEY)
+    api_key = text_input(app, API_KEY)
     assert api_key.disabled
-    label = _field(app, LABEL)
+    label = text_input(app, LABEL)
     assert label.value == "Mine"
     assert not label.disabled
 
@@ -243,17 +228,17 @@ def test_editing_a_connection_masks_its_api_key_unless_it_is_short(credential, s
     app = _run_form(credential)
 
     assert not app.exception
-    assert _field(app, API_KEY).value == shown
+    assert text_input(app, API_KEY).value == shown
 
 
 def test_editing_a_connection_whose_provider_is_no_longer_offered_shows_no_provider():
     app = _run_form(LLMCredential(label="Old", provider="Google Gemini", api_key="k"))
 
     assert not app.exception
-    assert _provider(app).value is None
+    assert selectbox(app, PROVIDER).value is None
     assert not _has_field(app, API_KEY)
     assert not app.caption
-    assert _field(app, LABEL).value == "Old"
+    assert text_input(app, LABEL).value == "Old"
 
 
 def test_saving_an_edited_connection_whose_provider_is_no_longer_offered_renames_it(
@@ -263,8 +248,8 @@ def test_saving_an_edited_connection_whose_provider_is_no_longer_offered_renames
     save_items(credentials.CREDENTIALS_FILE, "credentials", [old.model_dump()])
     app = _run_form(old)
 
-    _field(app, LABEL).input("Renamed")
-    app, runs = _click(app, "Save")
+    text_input(app, LABEL).input("Renamed")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert not app.error
@@ -281,8 +266,8 @@ def test_saving_an_edited_connection_renames_it_keeping_its_key_unverified(verif
     save_items(credentials.CREDENTIALS_FILE, "credentials", [LONG_KEY.model_dump()])
     app = _run_form(LONG_KEY)
 
-    _field(app, LABEL).input("Work")
-    app, runs = _click(app, "Save")
+    text_input(app, LABEL).input("Work")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert not app.error
@@ -299,8 +284,8 @@ def test_renaming_a_connection_to_a_label_in_use_shows_the_label_it_was_saved_wi
 ):
     app = _run_form(CREDENTIAL)
 
-    _field(app, LABEL).input("Local")
-    app, runs = _click(app, "Save")
+    text_input(app, LABEL).input("Local")
+    app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert not app.error
@@ -345,7 +330,7 @@ def test_deleting_a_connection_that_no_profile_uses_says_so(saved):
 
 
 def test_cancelling_the_deletion_keeps_the_connection(saved):
-    app, runs = _click(_run_delete(CREDENTIAL), "Cancel")
+    app, runs = click_counting_runs(_run_delete(CREDENTIAL), "Cancel")
 
     assert not app.exception
     assert get_llm_credentials() == [CREDENTIAL, LOCAL]
@@ -354,7 +339,7 @@ def test_cancelling_the_deletion_keeps_the_connection(saved):
 
 
 def test_confirming_the_deletion_deletes_the_connection(saved):
-    app, runs = _click(_run_delete(CREDENTIAL), "Delete")
+    app, runs = click_counting_runs(_run_delete(CREDENTIAL), "Delete")
 
     assert not app.exception
     assert get_llm_credentials() == [LOCAL]

@@ -3,11 +3,12 @@ import email.policy
 from collections.abc import Callable
 
 import httpx
+import streamlit as st
 from streamlit.proto.Block_pb2 import Block
 from streamlit.proto.Common_pb2 import FileURLs
 from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 from streamlit.testing.v1 import AppTest
-from streamlit.testing.v1.element_tree import Button
+from streamlit.testing.v1.element_tree import Button, Selectbox, TextInput
 
 from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
 
@@ -39,8 +40,33 @@ def run_app(app_function: Callable[[], None], **session: object) -> AppTest:
     return app.run()
 
 
+# Each click runs the app once, and once more when the form or dialog reruns it.
+RERAN = 2
+
+
+def count_run() -> None:
+    """Count a run of the app, for click_counting_runs; call it in the app function."""
+    st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+
+
+def click_counting_runs(app: AppTest, label: str) -> tuple[AppTest, int]:
+    """Click the button with this label; returns the app and how many times it ran."""
+    runs = app.session_state["runs"]
+    button(app, label).click()
+    app = app.run()
+    return app, app.session_state["runs"] - runs
+
+
 def button(app: AppTest, label: str) -> Button:
     return next(b for b in app.button if b.label == label)
+
+
+def selectbox(app: AppTest, label: str) -> Selectbox:
+    return next(s for s in app.selectbox if s.label == label)
+
+
+def text_input(app: AppTest, label: str) -> TextInput:
+    return next(t for t in app.text_input if t.label == label)
 
 
 def successes(app: AppTest) -> list[str]:

@@ -1,9 +1,8 @@
-from functools import partial
-from typing import Any
+from typing import NamedTuple
 
 import streamlit as st
 
-from optichat.frontend.state import queue_feedback
+from optichat.frontend.state import queue_success
 from optichat.llm.catalog import fetch_agent_models
 from optichat.llm.credentials import get_llm_credentials
 from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
@@ -14,12 +13,25 @@ from optichat.llm.profiles import (
 )
 from optichat.llm.providers.base import ProviderVerificationError
 
+AGENTS = {
+    "root_agent": "Root Agent",
+    "expert_agent": "Expert Agent",
+    "illustrator_agent": "Illustrator Agent",
+    "generator_agent": "Generator Agent",
+}
+
+
+class _AgentSelection(NamedTuple):
+    agent_label: str | None  # None when one selection is shared by every agent
+    credential: LLMCredential | None
+    model: str | None
+    temperature: float | None = None
+    max_tokens: int | None = None
+
 
 def _get_credential_index(
     credentials: list[LLMCredential], credential_label: str | None
 ) -> int | None:
-    if not credential_label:
-        return None
     for i, c in enumerate(credentials):
         if c.label == credential_label:
             return i
@@ -48,113 +60,93 @@ def _index_of(models: list[str], model: str | None) -> int | None:
 
 
 def _infer_profile_mode(existing_profile: ProfileConfig | None) -> str:
-    if existing_profile:
-        agents = [
-            existing_profile.root_agent,
-            existing_profile.expert_agent,
-            existing_profile.illustrator_agent,
-            existing_profile.generator_agent,
-        ]
-        is_simple = all(
-            a.credential_label == agents[0].credential_label
-            and a.llm_model == agents[0].llm_model
-            and getattr(a, "temperature", None) is None
-            and getattr(a, "max_tokens", None) is None
-            for a in agents
-        )
-        return "Simple" if is_simple else "Advanced"
-    return "Simple"
-
-
-def _render_simple_mode_fields(
-    existing_profile: ProfileConfig | None,
-) -> tuple[LLMCredential | None, str | None]:
-    is_simple_profile = _infer_profile_mode(existing_profile) == "Simple"
-
-    if existing_profile and is_simple_profile:
-        initial_credential_idx = _get_credential_index(
-            get_llm_credentials(),
-            existing_profile.root_agent.credential_label,
-        )
-    else:
-        initial_credential_idx = None
-
-    selected_credential = st.selectbox(
-        "Connection (Required)",
-        options=get_llm_credentials(),
-        format_func=lambda c: f"{c.label} ({c.provider})",
-        index=initial_credential_idx,
-        key="simple_credential_selectbox",
-        help="Choose the connection the agents will use.",
+    if existing_profile is None:
+        return "Simple"
+    agents = [getattr(existing_profile, key) for key in AGENTS]
+    is_simple = all(
+        a.credential_label == agents[0].credential_label
+        and a.llm_model == agents[0].llm_model
+        and a.temperature is None
+        and a.max_tokens is None
+        for a in agents
     )
-
-    assert isinstance(selected_credential, LLMCredential) or selected_credential is None
-
-    has_matching_credential = bool(
-        existing_profile
-        and selected_credential
-        and selected_credential.label == existing_profile.root_agent.credential_label
-    )
-    models = _model_options(selected_credential)
-    if has_matching_credential and is_simple_profile and existing_profile:
-        initial_model_idx = _index_of(models, existing_profile.root_agent.llm_model)
-    else:
-        initial_model_idx = None
-
-    selected_model = st.selectbox(
-        "Select LLM model for the agents (Required)",
-        options=models,
-        key="simple_model_selectbox",
-        index=initial_model_idx,
-        help="Choose the LLM model for the agents.",
-    )
-
-    return selected_credential, selected_model
+    return "Simple" if is_simple else "Advanced"
 
 
-def _render_advanced_mode_agent_fields(
-    agent_label: str, existing_agent: AgentConfig | None
-) -> tuple[LLMCredential | None, str | None, float | None, int | None]:
+def _render_connection_and_model_fields(
+    agent_label: str | None, existing_agent: AgentConfig | None
+) -> _AgentSelection:
+    credentials = get_llm_credentials()
     initial_credential_idx = (
-        _get_credential_index(get_llm_credentials(), existing_agent.credential_label)
+        _get_credential_index(credentials, existing_agent.credential_label)
         if existing_agent
         else None
     )
 
+    if agent_label is None:
+        credential_label = "Connection (Required)"
+        credential_help = "Choose the connection the agents will use."
+        credential_key = "simple_credential_selectbox"
+        model_label = "Select LLM model for the agents (Required)"
+        model_help = "Choose the LLM model for the agents."
+        model_key = "simple_model_selectbox"
+    else:
+        credential_label = f"Connection for {agent_label} (Required)"
+        credential_help = f"Choose the connection the {agent_label} will use."
+        credential_key = f"{agent_label}_credential_selectbox"
+        model_label = f"Select LLM model for {agent_label} (Required)"
+        model_help = f"Choose the LLM model for the {agent_label}."
+        model_key = f"{agent_label}_model_selectbox"
+
     selected_credential = st.selectbox(
-        f"Connection for {agent_label} (Required)",
-        options=get_llm_credentials(),
+        credential_label,
+        options=credentials,
         format_func=lambda c: f"{c.label} ({c.provider})",
         index=initial_credential_idx,
-        help=f"Choose the connection the {agent_label} will use.",
-        key=f"{agent_label}_credential_selectbox",
+        help=credential_help,
+        key=credential_key,
     )
 
-    assert isinstance(selected_credential, LLMCredential) or selected_credential is None
-
-    has_matching_credential = bool(
-        existing_agent
+    models = _model_options(selected_credential)
+    initial_model = (
+        existing_agent.llm_model
+        if existing_agent
         and selected_credential
         and selected_credential.label == existing_agent.credential_label
+        else None
     )
-    models = _model_options(selected_credential)
-    if has_matching_credential and existing_agent:
-        initial_model_idx = _index_of(models, existing_agent.llm_model)
-    else:
-        initial_model_idx = None
-
     selected_model = st.selectbox(
-        f"Select LLM model for {agent_label} (Required)",
+        model_label,
         options=models,
-        index=initial_model_idx,
-        help=f"Choose the LLM model for the {agent_label}.",
-        key=f"{agent_label}_model_selectbox",
+        index=_index_of(models, initial_model),
+        help=model_help,
+        key=model_key,
     )
+
+    return _AgentSelection(agent_label, selected_credential, selected_model)
+
+
+def _render_simple_mode_fields(
+    existing_profile: ProfileConfig | None,
+) -> _AgentSelection:
+    existing_agent = (
+        existing_profile.root_agent
+        if existing_profile is not None
+        and _infer_profile_mode(existing_profile) == "Simple"
+        else None
+    )
+    return _render_connection_and_model_fields(None, existing_agent)
+
+
+def _render_advanced_mode_agent_fields(
+    agent_label: str, existing_agent: AgentConfig | None
+) -> _AgentSelection:
+    selection = _render_connection_and_model_fields(agent_label, existing_agent)
     selected_temperature = st.number_input(
         f"Set temperature for {agent_label} (Optional)",
         min_value=0.0,
         max_value=1.0,
-        value=getattr(existing_agent, "temperature", None) if existing_agent else None,
+        value=existing_agent.temperature if existing_agent else None,
         step=0.1,
         help=(
             f"Set the temperature for the {agent_label}. "
@@ -165,120 +157,53 @@ def _render_advanced_mode_agent_fields(
     selected_max_tokens = st.number_input(
         f"Set max tokens for {agent_label} (Optional)",
         min_value=1,
-        value=getattr(existing_agent, "max_tokens", None) if existing_agent else None,
+        value=existing_agent.max_tokens if existing_agent else None,
         step=1,
         help=f"Set the maximum number of tokens for the {agent_label}.",
         key=f"{agent_label}_max_tokens_input",
     )
 
-    return (
-        selected_credential,
-        selected_model,
-        selected_temperature,
-        selected_max_tokens,
+    return selection._replace(
+        temperature=selected_temperature, max_tokens=selected_max_tokens
     )
 
 
 def _render_advanced_mode_fields(
     existing_profile: ProfileConfig | None,
-) -> dict[str, dict[str, Any]]:
-    agent_labels = [
-        "Root Agent",
-        "Expert Agent",
-        "Illustrator Agent",
-        "Generator Agent",
-    ]
-    agent_keys = [
-        "root_agent",
-        "expert_agent",
-        "illustrator_agent",
-        "generator_agent",
-    ]
-    col1, col2 = st.columns(2, gap="large")
-    selected_dict: dict[str, dict[str, Any]] = {}
+) -> dict[str, _AgentSelection]:
+    columns = st.columns(2, gap="large")
+    selections: dict[str, _AgentSelection] = {}
 
-    for index, agent_label in enumerate(agent_labels):
-        current_column = col1 if index < 2 else col2
-        existing_agent = (
-            getattr(existing_profile, agent_keys[index]) if existing_profile else None
-        )
-
-        with current_column:
+    for index, (key, agent_label) in enumerate(AGENTS.items()):
+        existing_agent = getattr(existing_profile, key) if existing_profile else None
+        with columns[index // 2]:
             st.subheader(f'"{agent_label}" configuration')
-            (
-                selected_credential,
-                selected_model,
-                selected_temperature,
-                selected_max_tokens,
-            ) = _render_advanced_mode_agent_fields(agent_label, existing_agent)
+            selections[key] = _render_advanced_mode_agent_fields(
+                agent_label, existing_agent
+            )
 
-            selected_dict[agent_label] = {
-                "credential": selected_credential,
-                "model": selected_model,
-                "temperature": selected_temperature,
-                "max_tokens": selected_max_tokens,
-            }
-
-    return selected_dict
+    return selections
 
 
-def _build_simple_profile(
-    profile_label: str,
-    selected_credential: LLMCredential | None,
-    selected_model: str | None,
+def _build_profile(
+    profile_label: str, selections: dict[str, _AgentSelection]
 ) -> ProfileConfig | None:
-    if not selected_credential or not selected_model:
-        st.error("Please provide both the connection and model before saving.")
-        return None
-
-    agent_config = AgentConfig(
-        credential_label=selected_credential.label,
-        llm_model=selected_model,
-    )
-    return ProfileConfig(
-        label=profile_label,
-        root_agent=agent_config,
-        expert_agent=agent_config,
-        illustrator_agent=agent_config,
-        generator_agent=agent_config,
-    )
-
-
-def _build_advanced_profile(
-    profile_label: str,
-    selected_dict: dict[str, dict[str, Any]] | None,
-) -> ProfileConfig | None:
-    if not selected_dict:
-        st.error("Please provide configurations for all agents before saving.")
-        return None
-
-    for agent_label, agent_config in selected_dict.items():
-        credential = agent_config.get("credential")
-        model = agent_config.get("model")
-
-        if not credential or not model:
+    agents: dict[str, AgentConfig] = {}
+    for key, selection in selections.items():
+        if not selection.credential or not selection.model:
+            for_agent = f" for {selection.agent_label}" if selection.agent_label else ""
             st.error(
-                f"Please provide both the connection and model for {agent_label} "
+                f"Please provide both the connection and model{for_agent} "
                 "before saving."
             )
             return None
-
-    def _make_agent(name: str) -> AgentConfig:
-        cfg = selected_dict[name]
-        return AgentConfig(
-            credential_label=cfg["credential"].label,
-            llm_model=cfg["model"],
-            temperature=cfg["temperature"],
-            max_tokens=cfg["max_tokens"],
+        agents[key] = AgentConfig(
+            credential_label=selection.credential.label,
+            llm_model=selection.model,
+            temperature=selection.temperature,
+            max_tokens=selection.max_tokens,
         )
-
-    return ProfileConfig(
-        label=profile_label,
-        root_agent=_make_agent("Root Agent"),
-        expert_agent=_make_agent("Expert Agent"),
-        illustrator_agent=_make_agent("Illustrator Agent"),
-        generator_agent=_make_agent("Generator Agent"),
-    )
+    return ProfileConfig(label=profile_label, **agents)
 
 
 def _save_profile_and_notify(
@@ -287,32 +212,17 @@ def _save_profile_and_notify(
 ) -> None:
     if existing_profile:
         update_llm_profile(existing_profile, new_profile)
-        queue_feedback(
-            partial(
-                st.success,
-                f"LLM profile **{new_profile.label}** "
-                f"(before **{existing_profile.label}**) updated successfully!",
-                icon=":material/check_circle:",
-            ),
-            "page",
+        queue_success(
+            f"LLM profile **{new_profile.label}** "
+            f"(before **{existing_profile.label}**) updated successfully!"
         )
     else:
         add_llm_profile(new_profile)
-        queue_feedback(
-            partial(
-                st.success,
-                f"LLM profile **{new_profile.label}** added successfully!",
-                icon=":material/check_circle:",
-            ),
-            "page",
-        )
+        queue_success(f"LLM profile **{new_profile.label}** added successfully!")
 
 
 def _handle_form_submission_llm_profile(
-    mode: str,
-    selected_credential: LLMCredential | None,
-    selected_model: str | None,
-    selected_dict: dict[str, dict[str, Any]] | None,
+    selections: dict[str, _AgentSelection],
     existing_profile: ProfileConfig | None,
     profile_label: str,
 ) -> bool:
@@ -320,14 +230,7 @@ def _handle_form_submission_llm_profile(
         st.error("Please provide a label for your LLM profile before saving.")
         return False
 
-    profile = None
-    if mode == "Simple":
-        profile = _build_simple_profile(
-            profile_label, selected_credential, selected_model
-        )
-    elif mode == "Advanced":
-        profile = _build_advanced_profile(profile_label, selected_dict)
-
+    profile = _build_profile(profile_label, selections)
     if not profile:
         return False
 
@@ -346,13 +249,11 @@ def render_llm_profile_form(
         required=True,
         width="stretch",
     )
-    selected_credential, selected_model, selected_dict = None, None, None
-    if mode == "Simple":
-        selected_credential, selected_model = _render_simple_mode_fields(
-            existing_profile
-        )
-    elif mode == "Advanced":
-        selected_dict = _render_advanced_mode_fields(existing_profile)
+    selections = (
+        dict.fromkeys(AGENTS, _render_simple_mode_fields(existing_profile))
+        if mode == "Simple"
+        else _render_advanced_mode_fields(existing_profile)
+    )
 
     with st.form("llm_profile_form", border=False):
         profile_label = st.text_input(
@@ -362,12 +263,7 @@ def render_llm_profile_form(
         )
         if st.form_submit_button("Save", type="primary", width="stretch"):
             if _handle_form_submission_llm_profile(
-                mode,
-                selected_credential,
-                selected_model,
-                selected_dict,
-                existing_profile,
-                profile_label,
+                selections, existing_profile, profile_label
             ):
                 st.rerun()
 
@@ -387,12 +283,5 @@ def render_delete_confirmation_llm_profile(profile: ProfileConfig) -> None:
     with col_confirm:
         if st.button("Delete", type="primary", width="stretch"):
             remove_llm_profile(profile)
-            queue_feedback(
-                partial(
-                    st.success,
-                    f"LLM profile **{profile.label}** deleted successfully!",
-                    icon=":material/check_circle:",
-                ),
-                "page",
-            )
+            queue_success(f"LLM profile **{profile.label}** deleted successfully!")
             st.rerun()
