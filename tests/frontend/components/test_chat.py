@@ -4,7 +4,14 @@ import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.frontend.helpers import PROFILE, button, multipart, run_app, uploaded_file
+from tests.frontend.helpers import (
+    PROFILE,
+    button,
+    dialogs,
+    multipart,
+    run_app,
+    uploaded_file,
+)
 
 READY = {"profile_selectbox": PROFILE, "solver_selectbox": "HiGHS"}
 
@@ -140,7 +147,7 @@ def test_a_new_chat_from_the_placeholder_needs_a_profile_and_a_solver(backend):
 
     assert not app.exception
     assert [e.value for e in app.error] == [NO_PROFILE, NO_SOLVER]
-    assert not app.get("dialog")
+    assert not dialogs(app)
 
 
 def test_a_new_chat_from_the_placeholder_opens_the_create_dialog(backend):
@@ -151,8 +158,8 @@ def test_a_new_chat_from_the_placeholder_opens_the_create_dialog(backend):
 
     assert not app.exception
     assert not app.error
-    (dialog,) = app.get("dialog")
-    assert dialog.proto.dialog.title == "Create New Chat"
+    (dialog,) = dialogs(app)
+    assert dialog.title == "Create New Chat"
 
 
 def test_the_create_dialog_asks_for_the_model_its_data_a_name_and_a_paper(backend):

@@ -8,13 +8,10 @@ from streamlit.proto.Block_pb2 import Block
 from streamlit.testing.v1 import AppTest
 
 from optichat.llm import credentials, profiles
-from optichat.llm.models import LLMCredential
 from optichat.llm.store import save_items
-from tests.frontend.helpers import PROFILE
+from tests.frontend.helpers import CREDENTIAL, PROFILE, dialogs
 
 APP = str(Path(__file__).parents[2] / "optichat" / "frontend" / "app.py")
-
-CREDENTIAL = LLMCredential(label="Mine", provider="OpenAI", api_key="sk-good")
 
 FIRST_CONNECTION = "Add your first connection"
 FIRST_PROFILE = "Configure your first LLM profile"
@@ -47,10 +44,6 @@ def _run(view: str | None = None) -> AppTest:
     if view is not None:
         app.session_state["current_view"] = view
     return app.run()
-
-
-def _dialogs(app: AppTest) -> list[Block.Dialog]:
-    return [dialog.proto.dialog for dialog in app.get("dialog")]
 
 
 def test_a_new_session_starts_on_the_chat_view(configured):
@@ -86,7 +79,7 @@ def test_without_connections_a_connection_is_required_first(fresh_install, view)
     app = _run(view)
 
     assert not app.exception
-    (dialog,) = _dialogs(app)
+    (dialog,) = dialogs(app)
     assert dialog.title == FIRST_CONNECTION
     assert dialog.width == Block.Dialog.DialogWidth.SMALL
     assert not dialog.dismissible
@@ -100,7 +93,7 @@ def test_profiles_left_without_connections_still_ask_for_a_connection(
     app = _run()
 
     assert not app.exception
-    assert [d.title for d in _dialogs(app)] == [FIRST_CONNECTION]
+    assert [d.title for d in dialogs(app)] == [FIRST_CONNECTION]
 
 
 @pytest.mark.parametrize("view", ["chat", "settings"])
@@ -110,7 +103,7 @@ def test_a_connection_without_profiles_requires_a_profile(fresh_install, view):
     app = _run(view)
 
     assert not app.exception
-    (dialog,) = _dialogs(app)
+    (dialog,) = dialogs(app)
     assert dialog.title == FIRST_PROFILE
     assert dialog.width == Block.Dialog.DialogWidth.LARGE
     assert not dialog.dismissible
@@ -121,7 +114,7 @@ def test_a_configured_app_shows_no_first_run_modal(configured, view):
     app = _run(view)
 
     assert not app.exception
-    assert _dialogs(app) == []
+    assert dialogs(app) == []
 
 
 def test_page_feedback_is_shown_once(configured):

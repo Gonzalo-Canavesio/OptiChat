@@ -33,6 +33,7 @@ def _render_credential_item(credential: LLMCredential) -> None:
                 st.dialog(
                     title=f"Edit Connection: {credential.label}",
                     width="medium",
+                    on_dismiss="rerun",
                 )(render_llm_credential_form)(credential)
 
         with col_delete:
@@ -58,9 +59,11 @@ def _render_credentials_section() -> None:
         width="stretch",
         icon=":material/add:",
     ):
-        st.dialog(title="Add New Connection", width="medium")(
-            render_llm_credential_form
-        )()
+        st.dialog(
+            title="Add New Connection",
+            width="medium",
+            on_dismiss="rerun",
+        )(render_llm_credential_form)()
 
     for credential in get_llm_credentials():
         _render_credential_item(credential)

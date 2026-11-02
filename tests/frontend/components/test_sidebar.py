@@ -3,16 +3,13 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from optichat.llm import profiles
-from optichat.llm.models import AgentConfig, ProfileConfig
 from optichat.llm.store import save_items
-from tests.frontend.helpers import AGENT, PROFILE, button, run_app
-
-DISABLED = ProfileConfig(
-    label="Profile Disabled",
-    root_agent=AgentConfig(credential_label="", llm_model=""),
-    expert_agent=AGENT,
-    illustrator_agent=AGENT,
-    generator_agent=AGENT,
+from tests.frontend.helpers import (
+    INCOMPLETE_PROFILE,
+    PROFILE,
+    button,
+    dialogs,
+    run_app,
 )
 
 DIET = {"id": "1", "name": "Diet"}
@@ -32,7 +29,7 @@ def backend(backend, llm_files):
     save_items(
         profiles.PROFILES_FILE,
         "profiles",
-        [PROFILE.model_dump(), DISABLED.model_dump()],
+        [PROFILE.model_dump(), INCOMPLETE_PROFILE.model_dump()],
     )
     _, responses = backend
     responses["GET /chats"] = httpx.Response(200, json=[DIET, TRANSPORT])
@@ -105,7 +102,7 @@ def test_a_new_chat_needs_a_profile_and_a_solver(backend, profile, solver, error
 
     assert not app.exception
     assert [e.value for e in app.sidebar.error] == errors
-    assert not app.get("dialog")
+    assert not dialogs(app)
 
 
 def test_a_new_chat_with_a_profile_and_a_solver_opens_the_create_dialog(backend):
@@ -117,8 +114,8 @@ def test_a_new_chat_with_a_profile_and_a_solver_opens_the_create_dialog(backend)
 
     assert not app.exception
     assert not app.error
-    (dialog,) = app.get("dialog")
-    assert dialog.proto.dialog.title == "Create New Chat"
+    (dialog,) = dialogs(app)
+    assert dialog.title == "Create New Chat"
 
 
 def test_the_chats_from_the_backend_are_listed_in_order(backend):

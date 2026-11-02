@@ -3,17 +3,27 @@ import email.policy
 from collections.abc import Callable
 
 import httpx
+from streamlit.proto.Block_pb2 import Block
 from streamlit.proto.Common_pb2 import FileURLs
 from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import Button
 
-from optichat.llm.models import AgentConfig, ProfileConfig
+from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
 
+CREDENTIAL = LLMCredential(label="Mine", provider="OpenAI", api_key="sk-good")
 AGENT = AgentConfig(credential_label="Mine", llm_model="gpt-4o")
 PROFILE = ProfileConfig(
     label="Profile",
     root_agent=AGENT,
+    expert_agent=AGENT,
+    illustrator_agent=AGENT,
+    generator_agent=AGENT,
+)
+# Its root agent has no connection or model, so the profile can't be used.
+INCOMPLETE_PROFILE = ProfileConfig(
+    label="Profile Incomplete",
+    root_agent=AgentConfig(credential_label="", llm_model=""),
     expert_agent=AGENT,
     illustrator_agent=AGENT,
     generator_agent=AGENT,
@@ -30,6 +40,11 @@ def run_app(app_function: Callable[[], None], **session: object) -> AppTest:
 
 def button(app: AppTest, label: str) -> Button:
     return next(b for b in app.button if b.label == label)
+
+
+def dialogs(app: AppTest) -> list[Block.Dialog]:
+    """The dialogs open in `app`."""
+    return [dialog.proto.dialog for dialog in app.get("dialog")]
 
 
 def uploaded_file(name: str, content: bytes, mime_type: str = "") -> UploadedFile:
