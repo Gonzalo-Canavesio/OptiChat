@@ -5,19 +5,15 @@ from streamlit.proto.Block_pb2 import Block
 from streamlit.testing.v1 import AppTest
 
 from optichat.frontend.components.settings import settings_view
-from optichat.llm import credentials, profiles
-from optichat.llm.models import LLMCredential
-from optichat.llm.store import save_items
 from tests.frontend.helpers import (
     CREDENTIAL,
     INCOMPLETE_PROFILE,
+    LOCAL,
     PROFILE,
     button,
     dialogs,
     run_app,
 )
-
-LOCAL = LLMCredential(label="Local", provider="Ollama (Local)", api_key=None)
 
 NEW_CONNECTION = "New Connection"
 NEW_PROFILE = "New Profile"
@@ -47,21 +43,6 @@ def forms(monkeypatch):
     for name in FORMS:
         monkeypatch.setattr(settings_view, name, stub(name))
     return calls
-
-
-@pytest.fixture
-def saved(llm_files):
-    """Two saved connections and two saved profiles."""
-    save_items(
-        credentials.CREDENTIALS_FILE,
-        "credentials",
-        [CREDENTIAL.model_dump(), LOCAL.model_dump()],
-    )
-    save_items(
-        profiles.PROFILES_FILE,
-        "profiles",
-        [PROFILE.model_dump(), INCOMPLETE_PROFILE.model_dump()],
-    )
 
 
 def _settings_app():

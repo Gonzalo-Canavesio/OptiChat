@@ -33,7 +33,7 @@ def _get_valid_label_for_credential(credential: LLMCredential) -> str:
     """
     credentials = _get_llm_credentials_from_file()
     existing_labels = {c.label for c in credentials if c.label is not None}
-    base_label = credential.label if credential.label else credential.provider
+    base_label = (credential.label or "").strip() or credential.provider
     return generate_valid_label(base_label, existing_labels)
 
 
@@ -79,6 +79,7 @@ def update_llm_credential(
     if not existing_credential.label:
         raise ValueError("Existing credential must have a label.")
 
+    updated_credential.label = (updated_credential.label or "").strip()
     if (
         not updated_credential.label
         or existing_credential.label != updated_credential.label

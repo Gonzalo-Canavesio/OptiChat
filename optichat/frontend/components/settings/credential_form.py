@@ -1,8 +1,6 @@
-from functools import partial
-
 import streamlit as st
 
-from optichat.frontend.state import queue_feedback
+from optichat.frontend.state import queue_success
 from optichat.llm.credentials import (
     add_llm_credential,
     remove_llm_credential,
@@ -35,7 +33,6 @@ def _masked(api_key: str) -> str:
 
 
 def _render_provider_field(existing_credential: LLMCredential | None) -> str | None:
-    # Outside the form, so the fields below change as soon as a provider is chosen.
     available_providers = get_available_provider_names()
 
     if existing_credential and existing_credential.provider in available_providers:
@@ -88,14 +85,9 @@ def _handle_form_submission_llm_credential(
     if existing_credential:
         credential = existing_credential.model_copy(update={"label": label})
         update_llm_credential(existing_credential, credential)
-        queue_feedback(
-            partial(
-                st.success,
-                f"Connection **{credential.label}** "
-                f"(before **{existing_credential.label}**) updated successfully!",
-                icon=":material/check_circle:",
-            ),
-            "page",
+        queue_success(
+            f"Connection **{credential.label}** "
+            f"(before **{existing_credential.label}**) updated successfully!"
         )
         return True
 
@@ -115,14 +107,7 @@ def _handle_form_submission_llm_credential(
     except ProviderVerificationError as e:
         st.error(f"The connection was not saved. {e}")
         return False
-    queue_feedback(
-        partial(
-            st.success,
-            f"Connection **{credential.label}** added successfully!",
-            icon=":material/check_circle:",
-        ),
-        "page",
-    )
+    queue_success(f"Connection **{credential.label}** added successfully!")
     return True
 
 
@@ -175,12 +160,5 @@ def render_delete_confirmation_llm_credential(
     with col_confirm:
         if st.button("Delete", type="primary", width="stretch"):
             remove_llm_credential(credential)
-            queue_feedback(
-                partial(
-                    st.success,
-                    f"Connection **{credential.label}** deleted successfully!",
-                    icon=":material/check_circle:",
-                ),
-                "page",
-            )
+            queue_success(f"Connection **{credential.label}** deleted successfully!")
             st.rerun()

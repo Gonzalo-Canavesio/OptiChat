@@ -64,6 +64,7 @@ def add_llm_profile(profile: ProfileConfig):
 
 
 def update_llm_profile(existing_profile: ProfileConfig, updated_profile: ProfileConfig):
+    updated_profile.label = updated_profile.label.strip()
     if existing_profile.label != updated_profile.label:
         updated_profile.label = _get_valid_label_for_profile(updated_profile)
 

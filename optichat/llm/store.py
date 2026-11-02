@@ -8,7 +8,8 @@ PROFILES_FILE = ROOT / ".llm_profiles.yaml"
 
 
 def generate_valid_label(base_label: str, existing_labels: set[str]) -> str:
-    final_label = base_label.strip()
+    base_label = base_label.strip()
+    final_label = base_label
     counter = 2
 
     while final_label in existing_labels:

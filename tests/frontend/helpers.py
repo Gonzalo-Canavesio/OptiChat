@@ -12,6 +12,7 @@ from streamlit.testing.v1.element_tree import Button
 from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
 
 CREDENTIAL = LLMCredential(label="Mine", provider="OpenAI", api_key="sk-good")
+LOCAL = LLMCredential(label="Local", provider="Ollama (Local)", api_key=None)
 AGENT = AgentConfig(credential_label="Mine", llm_model="gpt-4o")
 PROFILE = ProfileConfig(
     label="Profile",
@@ -40,6 +41,11 @@ def run_app(app_function: Callable[[], None], **session: object) -> AppTest:
 
 def button(app: AppTest, label: str) -> Button:
     return next(b for b in app.button if b.label == label)
+
+
+def successes(app: AppTest) -> list[str]:
+    """The success messages queued for the page."""
+    return [feedback.args[0] for feedback in app.session_state["feedback"]["page"]]
 
 
 def dialogs(app: AppTest) -> list[Block.Dialog]:
