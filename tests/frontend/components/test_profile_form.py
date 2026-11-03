@@ -84,6 +84,19 @@ def _form_app():
     render_llm_profile_form(st.session_state.get("existing_profile"))
 
 
+def _closable_form_app():
+    import streamlit as st
+
+    from optichat.frontend.components.settings.profile_form import (
+        render_llm_profile_form,
+    )
+    from optichat.frontend.state import state
+
+    state.initialize()
+    if st.session_state["form_open"]:
+        render_llm_profile_form(st.session_state["existing_profile"])
+
+
 def _delete_app():
     import streamlit as st
 
@@ -248,6 +261,24 @@ def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent():
     ]
 
 
+def test_in_advanced_mode_only_the_agent_whose_connection_fails_warns(catalog):
+    catalog["Local"] = ProviderUnavailableError("Ollama could not be reached.")
+    local = AgentConfig(credential_label="Local", llm_model="llama3")
+
+    app = _run_form(_profile(illustrator_agent=local))
+
+    assert not app.exception
+    assert [[w.value for w in column.warning] for column in app.columns] == [
+        [],
+        ["No models to choose from for **Local**. Ollama could not be reached."],
+    ]
+    assert selectbox(app, _model("Illustrator Agent")).options == []
+    assert selectbox(app, _model("Generator Agent")).options == [
+        "gpt-4o",
+        "gpt-4o-mini",
+    ]
+
+
 def test_editing_a_profile_with_an_agent_without_a_connection_leaves_it_empty():
     app = _run_form(INCOMPLETE_PROFILE)
 
@@ -319,6 +350,22 @@ def test_switching_an_advanced_profile_to_simple_mode_chooses_nothing():
     assert selectbox(app, CONNECTION).value is None
     assert selectbox(app, MODEL).value is None
     assert text_input(app, LABEL).value == "Profile"
+
+
+def test_reopening_a_closed_form_forgets_what_was_changed_in_it():
+    app = run_app(_closable_form_app, form_open=True, existing_profile=PROFILE)
+    app = _choose(_switch(app, "Advanced"), _model("Root Agent"), "gpt-4o-mini")
+
+    app.session_state["form_open"] = False
+    app = app.run()
+    app.session_state["form_open"] = True
+    app = app.run()
+
+    assert not app.exception
+    assert _mode(app).value == "Simple"
+    assert selectbox(app, MODEL).value == "gpt-4o"
+    app = _switch(app, "Advanced")
+    assert selectbox(app, _model("Root Agent")).value == "gpt-4o"
 
 
 def test_saving_without_a_label_asks_for_it():

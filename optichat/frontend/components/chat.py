@@ -9,7 +9,7 @@ from optichat.frontend.state import (
     ChatMessage,
     PendingChat,
     PendingPrompt,
-    PyomoSolver,
+    Solver,
     main_view_container,
     queue_feedback,
     show_feedback,
@@ -18,7 +18,7 @@ from optichat.frontend.state import (
 from optichat.llm.models import ProfileConfig
 
 
-def require_profile_and_solver() -> tuple[ProfileConfig, PyomoSolver] | None:
+def require_profile_and_solver() -> tuple[ProfileConfig, Solver] | None:
     profile, solver = state.selected_profile, state.selected_solver
     if profile is None:
         st.error("Please select an LLM profile in the sidebar first.")
@@ -34,7 +34,7 @@ def _queue_chat_creation(
     data_files: list[UploadedFile] | None,
     model_paper: UploadedFile | None,
     profile: ProfileConfig,
-    solver: PyomoSolver,
+    solver: Solver,
     chat_name: str,
 ) -> bool:
     if model_file is None:
@@ -69,7 +69,7 @@ def _create_pending_chat(pending: PendingChat) -> None:
 
 
 @st.dialog("Create New Chat", width="medium")
-def render_create_chat_dialog(profile: ProfileConfig, solver: PyomoSolver) -> None:
+def render_create_chat_dialog(profile: ProfileConfig, solver: Solver) -> None:
     with st.form("create_chat_dialog_form", border=False):
         model_file = st.file_uploader(
             "Model file (.py) (Required)",

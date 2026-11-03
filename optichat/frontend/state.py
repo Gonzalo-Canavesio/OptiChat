@@ -10,8 +10,8 @@ from optichat.llm.models import ProfileConfig
 
 ViewType = Literal["chat", "settings"]
 
-PyomoSolver = Literal["GLPK", "CBC", "HiGHS", "Gurobi", "CPLEX", "SCIP"]
-AVAILABLE_SOLVERS = get_args(PyomoSolver)
+Solver = Literal["GLPK", "CBC", "HiGHS", "Gurobi", "CPLEX", "SCIP"]
+AVAILABLE_SOLVERS = get_args(Solver)
 
 Feedback = Callable[[], object]
 FeedbackSlot = Literal["page", "sidebar", "chat"]
@@ -120,11 +120,11 @@ class SessionStateManager:
         st.session_state["profile_selectbox"] = value
 
     @property
-    def selected_solver(self) -> PyomoSolver | None:
+    def selected_solver(self) -> Solver | None:
         return st.session_state.get("solver_selectbox")
 
     @selected_solver.setter
-    def selected_solver(self, value: PyomoSolver | None) -> None:
+    def selected_solver(self, value: Solver | None) -> None:
         st.session_state["solver_selectbox"] = value
 
 
