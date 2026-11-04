@@ -9,13 +9,13 @@ from optichat.frontend.state import (
     ChatMessage,
     PendingChat,
     PendingPrompt,
-    Solver,
     main_view_container,
     queue_feedback,
     show_feedback,
     state,
 )
 from optichat.llm.models import ProfileConfig
+from optichat.modeling.solvers import Solver
 
 
 def require_profile_and_solver() -> tuple[ProfileConfig, Solver] | None:

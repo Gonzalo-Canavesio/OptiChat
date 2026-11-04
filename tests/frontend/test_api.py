@@ -10,6 +10,7 @@ from optichat.frontend.api import (
     fetch_chats,
     send_message,
 )
+from optichat.modeling.solvers import Solver
 from tests.frontend.helpers import multipart, uploaded_file
 
 
@@ -60,7 +61,7 @@ def test_error_without_a_text_detail_falls_back_to_the_response_text(
     responses["POST /chats/7/messages"] = response
 
     with pytest.raises(BackendError) as error:
-        send_message("7", "hi", "profile", "HiGHS")
+        send_message("7", "hi", "profile", Solver.HIGHS)
 
     assert str(error.value) == message
 
@@ -70,7 +71,7 @@ def test_non_json_success_raises_backend_error(backend):
     responses["POST /chats/7/messages"] = httpx.Response(200, text="<html>")
 
     with pytest.raises(BackendError, match="not valid JSON"):
-        send_message("7", "hi", "profile", "HiGHS")
+        send_message("7", "hi", "profile", Solver.HIGHS)
 
 
 def test_unreachable_backend_raises_backend_error(backend):
@@ -78,7 +79,7 @@ def test_unreachable_backend_raises_backend_error(backend):
     responses["POST /chats/7/messages"] = httpx.ConnectError("refused")
 
     with pytest.raises(BackendError, match="Could not reach the backend"):
-        send_message("7", "hi", "profile", "HiGHS")
+        send_message("7", "hi", "profile", Solver.HIGHS)
 
 
 def test_slow_backend_is_not_reported_as_unreachable(backend):
@@ -86,18 +87,18 @@ def test_slow_backend_is_not_reported_as_unreachable(backend):
     responses["POST /chats/7/messages"] = httpx.ReadTimeout("timed out")
 
     with pytest.raises(BackendError, match="took too long to answer"):
-        send_message("7", "hi", "profile", "HiGHS")
+        send_message("7", "hi", "profile", Solver.HIGHS)
 
 
 def test_send_message_posts_json(backend):
     requests, responses = backend
     responses["POST /chats/7/messages"] = httpx.Response(200, json={"id": "7"})
 
-    assert send_message("7", "hi", "profile", "HiGHS") == {"id": "7"}
+    assert send_message("7", "hi", "profile", Solver.HIGHS) == {"id": "7"}
     assert json.loads(requests[0].content) == {
         "message": "hi",
         "profile_label": "profile",
-        "solver": "HiGHS",
+        "solver": "highs",
     }
 
 
@@ -113,7 +114,7 @@ def test_create_chat_uploads_files_and_form_fields(backend):
         ],
         model_paper=uploaded_file("paper.pdf", b"%PDF"),
         profile_label="profile",
-        solver="HiGHS",
+        solver=Solver.HIGHS,
         chat_name="My chat",
     )
 
@@ -121,7 +122,7 @@ def test_create_chat_uploads_files_and_form_fields(backend):
     fields, files = multipart(requests[0])
     assert fields == {
         "profile_label": "profile",
-        "solver": "HiGHS",
+        "solver": "highs",
         "chat_name": "My chat",
     }
     assert files == [
@@ -141,7 +142,7 @@ def test_create_chat_without_data_or_paper_uploads_only_the_model(backend):
         data_files=None,
         model_paper=None,
         profile_label="profile",
-        solver="HiGHS",
+        solver=Solver.HIGHS,
     )
 
     fields, files = multipart(requests[0])
@@ -155,10 +156,10 @@ def test_create_chat_without_data_or_paper_uploads_only_the_model(backend):
         (
             "POST /chats",
             lambda: create_chat(
-                uploaded_file("model.py", b""), None, None, "p", "HiGHS"
+                uploaded_file("model.py", b""), None, None, "p", Solver.HIGHS
             ),
         ),
-        ("POST /chats/7/messages", lambda: send_message("7", "hi", "p", "HiGHS")),
+        ("POST /chats/7/messages", lambda: send_message("7", "hi", "p", Solver.HIGHS)),
     ],
     ids=["create_chat", "send_message"],
 )

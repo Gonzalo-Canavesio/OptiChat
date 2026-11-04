@@ -4,6 +4,7 @@ import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from optichat.modeling.solvers import Solver
 from tests.frontend.helpers import (
     PROFILE,
     button,
@@ -13,7 +14,7 @@ from tests.frontend.helpers import (
     uploaded_file,
 )
 
-READY = {"profile_selectbox": PROFILE, "solver_selectbox": "HiGHS"}
+READY = {"profile_selectbox": PROFILE, "solver_selectbox": Solver.HIGHS}
 
 DIET = {
     "id": "1",
@@ -68,10 +69,11 @@ def _selection_app():
 def _dialog_app():
     from optichat.frontend.components.chat import render_create_chat_dialog
     from optichat.frontend.state import state
+    from optichat.modeling.solvers import Solver
     from tests.frontend.helpers import PROFILE
 
     state.initialize()
-    render_create_chat_dialog(PROFILE, "HiGHS")
+    render_create_chat_dialog(PROFILE, Solver.HIGHS)
 
 
 def _chat_input_app():
@@ -92,7 +94,7 @@ def _pending_chat(chat_name: str = "Diet") -> dict:
         "data_files": [uploaded_file("diet.json", b"{}", "application/json")],
         "model_paper": None,
         "profile_label": PROFILE.label,
-        "solver": "HiGHS",
+        "solver": Solver.HIGHS,
         "chat_name": chat_name,
     }
 
@@ -110,7 +112,7 @@ def _posts(requests: list[httpx.Request]) -> list[httpx.Request]:
     [
         ({}, [NO_PROFILE, NO_SOLVER]),
         ({"profile_selectbox": PROFILE}, [NO_SOLVER]),
-        ({"solver_selectbox": "HiGHS"}, [NO_PROFILE]),
+        ({"solver_selectbox": Solver.HIGHS}, [NO_PROFILE]),
     ],
 )
 def test_a_missing_profile_or_solver_is_reported(backend, session, errors):
@@ -126,7 +128,7 @@ def test_a_selected_profile_and_solver_are_returned(backend):
 
     assert not app.exception
     assert not app.error
-    assert app.session_state["selection"] == (PROFILE, "HiGHS")
+    assert app.session_state["selection"] == (PROFILE, Solver.HIGHS)
 
 
 def test_without_a_chat_a_placeholder_invites_to_start_one(backend):
@@ -218,7 +220,7 @@ def test_creating_a_chat_queues_it_with_the_files_and_the_trimmed_name(backend):
     assert [f.name for f in pending["data_files"]] == ["foods.json", "prices.csv"]
     assert pending["model_paper"].name == "paper.md"
     assert pending["profile_label"] == PROFILE.label
-    assert pending["solver"] == "HiGHS"
+    assert pending["solver"] is Solver.HIGHS
     assert pending["chat_name"] == "My diet"
     assert not requests
 
@@ -250,7 +252,7 @@ def test_a_pending_chat_is_created_and_opened(backend):
     fields, files = multipart(request)
     assert fields == {
         "profile_label": "Profile",
-        "solver": "HiGHS",
+        "solver": "highs",
         "chat_name": "Diet",
     }
     assert [(name, filename) for name, filename, *_ in files] == [
@@ -335,7 +337,7 @@ def test_a_prompt_is_sent_and_the_answer_shown(backend):
     assert json.loads(request.content) == {
         "message": "Solve it",
         "profile_label": PROFILE.label,
-        "solver": "HiGHS",
+        "solver": "highs",
     }
     assert app.session_state["pending_prompt"] is None
     assert app.session_state["current_chat"] == ANSWERED
@@ -381,13 +383,13 @@ def test_a_pending_prompt_is_sent_with_the_profile_and_solver_it_was_queued_with
     backend,
 ):
     requests, _ = backend
-    queued = {"message": "Solve it", "profile_label": "Other", "solver": "CBC"}
+    queued = {"message": "Solve it", "profile_label": "Other", "solver": Solver.CBC}
 
     app = run_app(_chat_view_app, **READY, current_chat=DIET, pending_prompt=queued)
 
     assert not app.exception
     (request,) = _posts(requests)
-    assert json.loads(request.content) == queued
+    assert json.loads(request.content) == {**queued, "solver": "cbc"}
     assert app.session_state["pending_prompt"] is None
     assert app.session_state["current_chat"] == ANSWERED
 

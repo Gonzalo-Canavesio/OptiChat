@@ -7,11 +7,9 @@ from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from optichat.llm.models import ProfileConfig
+from optichat.modeling.solvers import Solver
 
 ViewType = Literal["chat", "settings"]
-
-Solver = Literal["GLPK", "CBC", "HiGHS", "Gurobi", "CPLEX", "SCIP"]
-AVAILABLE_SOLVERS = get_args(Solver)
 
 Feedback = Callable[[], object]
 FeedbackSlot = Literal["page", "sidebar", "chat"]
@@ -34,14 +32,14 @@ class PendingChat(TypedDict):
     data_files: list[UploadedFile] | None
     model_paper: UploadedFile | None
     profile_label: str
-    solver: str
+    solver: Solver
     chat_name: str
 
 
 class PendingPrompt(TypedDict):
     message: str
     profile_label: str
-    solver: str
+    solver: Solver
 
 
 class SessionStateManager:

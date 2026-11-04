@@ -4,6 +4,7 @@ from streamlit.testing.v1 import AppTest
 
 from optichat.llm import profiles
 from optichat.llm.store import save_items
+from optichat.modeling.solvers import Solver
 from tests.frontend.helpers import (
     INCOMPLETE_PROFILE,
     PROFILE,
@@ -73,6 +74,19 @@ def test_the_selectboxes_start_empty_and_list_only_enabled_profiles(backend):
     assert solver.value is None
 
 
+def test_every_solver_is_offered_by_its_name(backend):
+    app = run_app(_sidebar_app)
+
+    assert not app.exception
+    assert app.selectbox(key="solver_selectbox").options == [
+        "CBC",
+        "HiGHS",
+        "Gurobi",
+        "CPLEX",
+        "SCIP",
+    ]
+
+
 def test_manage_connections_opens_the_settings_view(backend):
     app = run_app(_sidebar_app)
 
@@ -88,7 +102,7 @@ def test_manage_connections_opens_the_settings_view(backend):
     [
         (None, None, [NO_PROFILE, NO_SOLVER]),
         (PROFILE, None, [NO_SOLVER]),
-        (None, "HiGHS", [NO_PROFILE]),
+        (None, Solver.HIGHS, [NO_PROFILE]),
     ],
 )
 def test_a_new_chat_needs_a_profile_and_a_solver(backend, profile, solver, errors):
@@ -108,7 +122,7 @@ def test_a_new_chat_needs_a_profile_and_a_solver(backend, profile, solver, error
 def test_a_new_chat_with_a_profile_and_a_solver_opens_the_create_dialog(backend):
     app = run_app(_sidebar_app)
     app.selectbox(key="profile_selectbox").select(PROFILE)
-    app.selectbox(key="solver_selectbox").select("HiGHS")
+    app.selectbox(key="solver_selectbox").select(Solver.HIGHS)
 
     app = _click_new_chat(app)
 

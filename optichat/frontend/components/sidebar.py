@@ -7,13 +7,9 @@ from optichat.frontend.components.chat import (
     render_create_chat_dialog,
     require_profile_and_solver,
 )
-from optichat.frontend.state import (
-    AVAILABLE_SOLVERS,
-    queue_feedback,
-    show_feedback,
-    state,
-)
+from optichat.frontend.state import queue_feedback, show_feedback, state
 from optichat.llm.profiles import get_llm_profiles
+from optichat.modeling.solvers import Solver
 
 
 def _open_chat(chat_id: str) -> None:
@@ -45,7 +41,8 @@ def render_sidebar() -> None:
 
     st.selectbox(
         "Select Solver",
-        options=AVAILABLE_SOLVERS,
+        options=list(Solver),
+        format_func=lambda solver: solver.display_name,
         index=None,
         key="solver_selectbox",
         help="Select the optimization solver used to solve the model.",

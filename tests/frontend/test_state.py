@@ -5,6 +5,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from optichat.frontend.state import SessionStateManager, queue_feedback
+from optichat.modeling.solvers import Solver
 
 DEFAULTS = {
     "current_view": "chat",
@@ -104,7 +105,7 @@ def test_profile_and_solver_are_none_without_their_widgets(manager):
         ("main_view_id", "main_view_id", "chat_1"),
         ("main_view_slot", "main_view_slot", 1),
         ("selected_profile", "profile_selectbox", object()),
-        ("selected_solver", "solver_selectbox", "HiGHS"),
+        ("selected_solver", "solver_selectbox", Solver.HIGHS),
     ],
 )
 def test_properties_read_and_write_their_session_key(

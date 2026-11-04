@@ -4,6 +4,7 @@ import httpx
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from optichat.frontend.state import ChatInfo
+from optichat.modeling.solvers import Solver
 
 API_BASE_URL = "http://localhost:8000"
 
@@ -51,7 +52,7 @@ def create_chat(
     data_files: list[UploadedFile] | None,
     model_paper: UploadedFile | None,
     profile_label: str,
-    solver: str,
+    solver: Solver,
     chat_name: str = "",
 ) -> ChatInfo:
     payload = {
@@ -78,7 +79,7 @@ def create_chat(
 
 
 def send_message(
-    chat_id: str, message: str, profile_label: str, solver: str
+    chat_id: str, message: str, profile_label: str, solver: Solver
 ) -> ChatInfo:
     payload = {
         "message": message,
