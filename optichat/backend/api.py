@@ -10,9 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from google.adk.events import Event
 from google.adk.sessions import Session
-from google.genai import types
 from pydantic import BaseModel, field_validator
 
 from optichat.backend.agents.illustrator.description import (
@@ -23,7 +21,6 @@ from optichat.backend.agents.illustrator.description import (
 )
 from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import (
-    APP_NAME,
     ChatDetail,
     ChatStore,
     ChatSummary,
@@ -31,7 +28,12 @@ from optichat.backend.chats import (
 )
 from optichat.backend.config.repl import discard_chat_repl
 from optichat.backend.initialization import ModelLoadError, initialize_chat
-from optichat.backend.runs import FirstMessageError, write_first_message
+from optichat.backend.runs import (
+    FirstMessageError,
+    ReplyError,
+    answer_message,
+    write_first_message,
+)
 from optichat.llm.models import ProfileConfig
 from optichat.llm.profiles import get_llm_profile_by_label
 from optichat.modeling.loading import base_version
@@ -88,6 +90,7 @@ async def _client_error(request: Request, error: Exception) -> JSONResponse:
 
 @app.exception_handler(DescriptionError)
 @app.exception_handler(FirstMessageError)
+@app.exception_handler(ReplyError)
 async def _llm_error(request: Request, error: Exception) -> JSONResponse:
     """The LLM, an upstream service, did not give a usable answer."""
     return JSONResponse(status_code=502, content={"detail": str(error)})
@@ -163,23 +166,6 @@ async def _new_chat_id(store: ChatStore) -> str:
             return chat_id
 
 
-# TODO: remove once the root answers the user's messages (v1); its runs store their
-# own messages
-async def _add_toy_message(
-    store: ChatStore, chat_id: str, role: str, text: str
-) -> None:
-    """Store a message in the chat's session, as an agent run stores its own."""
-    is_user = role == "user"
-    event = Event(
-        invocation_id=Event.new_id(),
-        author="user" if is_user else APP_NAME,
-        content=types.Content(
-            role="user" if is_user else "model", parts=[types.Part(text=text)]
-        ),
-    )
-    await store.sessions.append_event(await _get_session(store, chat_id), event)
-
-
 async def _chat_detail(store: ChatStore, chat_id: str) -> ChatDetail:
     return ChatDetail.from_session(await _get_session(store, chat_id))
 
@@ -245,10 +231,7 @@ async def send_message(
     chat_id: str, request: MessageRequest, store: Store
 ) -> ChatDetail:
     await _get_session(store, chat_id)
-    _get_profile(request.profile_label)
-    # TODO: run the root agent instead of answering with a toy message
-    await _add_toy_message(store, chat_id, "user", request.message)
-    await _add_toy_message(
-        store, chat_id, "assistant", f"Toy reply to: {request.message}"
-    )
+    profile = _get_profile(request.profile_label)
+    # The root has no tools yet, so it needs no solver (request.solver)
+    await answer_message(store, chat_id, profile, request.message)
     return await _chat_detail(store, chat_id)
