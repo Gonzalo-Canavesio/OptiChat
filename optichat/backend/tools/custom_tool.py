@@ -1,33 +1,45 @@
 from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
 from typing import Any, Dict, List, Optional, Tuple
-import os, re, json, time, shutil, tempfile, subprocess
-from loguru import logger
 
 import pyomo.environ as pyo
-from pyomo.contrib.iis import write_iis
-from pyomo.opt import SolverFactory, SolverStatus, TerminationCondition
-from optichat.backend.config.solver import get_solver_pyomo_name, make_solver
-from pyomo.core.base.param import ParamData
-from pyomo.core.base.componentuid import ComponentUID
-
 from google.adk.tools.tool_context import ToolContext
-from optichat.backend.tools.shortcut_functions import load_model, solve_model, _parse_uncertainty_from_state, relax_constraint_and_penalize_violation, add_dual_suffix
-from optichat.backend.tools.extract_tool import unique_component_name
-from optichat.backend.tools import gamspy_analysis
-from optichat.backend.tools.gamspy_shortcuts import is_discrete_gamspy_model, is_gamspy_model
+from loguru import logger
+from pyomo.contrib.iis import write_iis
+from pyomo.core.base.componentuid import ComponentUID
+from pyomo.core.base.param import ParamData
+from pyomo.opt import TerminationCondition
+
 from optichat.backend.config import workspace
-from optichat.backend.config.constants import MODELS_DICTIONARY, MODEL_VERSIONS
+from optichat.backend.config.constants import MODELS_DICTIONARY
+from optichat.backend.config.solver import get_active_solver
+from optichat.backend.tools import gamspy_analysis
+from optichat.backend.tools.gamspy_shortcuts import (
+    is_discrete_gamspy_model,
+    is_gamspy_model,
+)
 
 #LDR
 from optichat.backend.tools.ldr_explain import core as ldr_core
 from optichat.backend.tools.ldr_explain import extractor as ldr_extractor
-
-#Robust Analysis
-from optichat.backend.tools.robust_analysis import scenario_generator as robust_scenarios
 from optichat.backend.tools.robust_analysis import robustness_analysis as robust_core
 
-
-
+#Robust Analysis
+from optichat.backend.tools.shortcut_functions import (
+    add_dual_suffix,
+    load_model,
+    relax_constraint_and_penalize_violation,
+    solve_model,
+)
+from optichat.modeling.pyomo.solver import make_solver
+from optichat.modeling.pyomo.solver import solver_name as pyomo_solver_name
 
 # =========================
 # Helpers
@@ -324,7 +336,7 @@ def infeasibility_diagnosis(
     logger.info(f"Starting Multi-Stage Infeasibility Diagnosis for version: {version}")
     
     # Read config
-    solver_name = tool_context.state.get("SOLVER_NAME", get_solver_pyomo_name())
+    solver_name = tool_context.state.get("SOLVER_NAME", pyomo_solver_name(get_active_solver()))
     solver_options = tool_context.state.get("SOLVER_OPTIONS", None)
     tee = bool(tool_context.state.get("SOLVE_TEE", False))
     save_iis_dir = tool_context.state.get("IIS_SAVE_DIR", str(workspace.iis_dir(version)))
@@ -1747,7 +1759,7 @@ def robustness_analysis_scenario(
         else:
             base_model = add_dual_suffix(base_model)
             if hasattr(base_model, "dual"):
-                make_solver().solve(base_model, tee=False, load_solutions=True)
+                make_solver(get_active_solver()).solve(base_model, tee=False, load_solutions=True)
                 all_duals = {}
                 for con_data, dual_val in base_model.dual.items():
                     try:

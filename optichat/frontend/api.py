@@ -54,12 +54,15 @@ def create_chat(
     profile_label: str,
     solver: Solver,
     chat_name: str = "",
+    locale: str | None = None,
 ) -> ChatInfo:
     payload = {
         "profile_label": profile_label,
         "solver": solver,
         "chat_name": chat_name,
     }
+    if locale is not None:
+        payload["locale"] = locale
 
     files = [("model_file", (model_file.name, model_file.getvalue(), "text/x-python"))]
 

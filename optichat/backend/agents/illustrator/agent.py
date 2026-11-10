@@ -1,38 +1,43 @@
+from pathlib import Path
+
 from google.adk.agents import Agent
 
 from optichat.backend.agents.illustrator.prompt import ILLUSTRATOR_PROMPT
-from optichat.backend.config.constants import MODEL_DESCRIPTION
-from optichat.backend.config.llm import build_adk_model
-from optichat.backend.tools.callback_tool import (
-    check_illustrator_agent_runtime,
-    check_llm_request,
-    check_llm_response,
-    check_tool_response,
-    check_tool_usage,
-    start_illustrator_timing,
+from optichat.backend.agents.illustrator.tools import (
+    Submissions,
+    read_uploaded_file_tool,
+    submit_description_tool,
 )
-from optichat.backend.tools.illustrator_tool import get_model_info_for_description
+from optichat.backend.config.llm import build_adk_model
+from optichat.backend.initialization import InitializedModel
 from optichat.llm.models import ProfileConfig
 
 
-def create_illustrator_agent(profile: ProfileConfig):
-    illustrator_agent = Agent(
+def create_illustrator_agent(
+    profile: ProfileConfig,
+    model: InitializedModel,
+    model_dir: Path,
+    submissions: Submissions,
+    paper: Path | None = None,
+) -> Agent:
+    """The illustrator of `profile`, for one description of `model`.
+
+    Its tools are built for that model: it submits the description with
+    `submit_description`, which records the accepted one in `submissions`, and reads
+    the files uploaded with the model, saved in `model_dir`, and the text paper
+    `paper` (never a PDF), when given, with `read_uploaded_file`.
+    """
+    return Agent(
         name="illustrator_agent",
         model=build_adk_model(profile.illustrator_agent),
-        tools=[get_model_info_for_description],
+        tools=[
+            submit_description_tool(model.structure, submissions),
+            read_uploaded_file_tool(model, model_dir, paper),
+        ],
         description=(
-            "Generates comprehensive descriptions of optimization models "
-            "by explaining the problem context, decision variables, "
-            "parameters, constraints, and objectives "
-            "in accessible language for domain practitioners."
+            "Describes what an optimization model means: its problem, decisions, "
+            "data, rules and objective, and what each of its components "
+            "represents, for domain practitioners."
         ),
         instruction=ILLUSTRATOR_PROMPT,
-        output_key=MODEL_DESCRIPTION,
-        before_agent_callback=start_illustrator_timing,
-        after_agent_callback=check_illustrator_agent_runtime,
-        before_model_callback=check_llm_request,
-        after_model_callback=check_llm_response,
-        before_tool_callback=check_tool_usage,
-        after_tool_callback=check_tool_response,
     )
-    return illustrator_agent

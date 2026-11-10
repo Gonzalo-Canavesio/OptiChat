@@ -76,6 +76,24 @@ def _dialog_app():
     render_create_chat_dialog(PROFILE, Solver.HIGHS)
 
 
+def _spanish_dialog_app():
+    """The create dialog in a browser whose language is es-AR (AppTest has none)."""
+    from unittest.mock import PropertyMock, patch
+
+    import streamlit as st
+
+    from optichat.frontend.components.chat import render_create_chat_dialog
+    from optichat.frontend.state import state
+    from optichat.modeling.solvers import Solver
+    from tests.frontend.helpers import PROFILE
+
+    state.initialize()
+    with patch.object(
+        type(st.context), "locale", new_callable=PropertyMock, return_value="es-AR"
+    ):
+        render_create_chat_dialog(PROFILE, Solver.HIGHS)
+
+
 def _chat_input_app():
     from optichat.frontend.components.chat import _render_chat_input
     from optichat.frontend.state import state
@@ -239,6 +257,38 @@ def test_creating_a_chat_with_only_the_model_leaves_the_rest_empty(backend):
     assert not pending["data_files"]
     assert pending["model_paper"] is None
     assert pending["chat_name"] == ""
+
+
+def test_creating_a_chat_queues_it_with_the_browser_locale(backend):
+    requests, _ = backend
+    app = run_app(_spanish_dialog_app)
+    _uploader(app, "Model file (.py) (Required)").set_value(
+        ("diet.py", b"model = 1", "text/x-python")
+    )
+
+    button(app, CREATE_BUTTON).click()
+    app = app.run()
+
+    assert not app.exception
+    assert not app.error
+    assert app.session_state["pending_chat"]["locale"] == "es-AR"
+    assert not requests
+
+
+def test_a_pending_chat_is_created_in_the_browser_locale(backend):
+    requests, _ = backend
+
+    app = run_app(_chat_view_app, pending_chat={**_pending_chat(), "locale": "es-AR"})
+
+    assert not app.exception
+    (request,) = _posts(requests)
+    fields, _ = multipart(request)
+    assert fields == {
+        "profile_label": "Profile",
+        "solver": "highs",
+        "chat_name": "Diet",
+        "locale": "es-AR",
+    }
 
 
 def test_a_pending_chat_is_created_and_opened(backend):

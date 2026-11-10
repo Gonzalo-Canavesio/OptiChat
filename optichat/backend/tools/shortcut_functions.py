@@ -1,17 +1,29 @@
-from loguru import logger
-import pyomo.environ as pe
-from pyomo.opt import SolverStatus, TerminationCondition
-from optichat.backend.config.solver import make_solver
-from optichat.backend.tools.extract_tool import extract_model_info, restore_model_object, save_model_object, unique_component_name
-from optichat.backend.tools.gamspy_extractor import (extract_gamspy_model_info, restore_gamspy_model,
-                                                     save_gamspy_model, solve_gamspy_model)
-from optichat.backend.tools.gamspy_shortcuts import (apply_modification, extend_gamspy_model, is_discrete_gamspy_model,
-                                                     is_gamspy_model)
-from optichat.backend.tools.metadata_store import (load_metadata, save_metadata, save_model_data,
-                                           add_model_to_metadata)
+import json
+import re
 from typing import Any, Dict, List, Tuple
-import re, json
+
+import pyomo.environ as pe
+from loguru import logger
+
+from optichat.backend.config import workspace
 from optichat.backend.config.constants import USER_QUERY
+from optichat.backend.config.solver import get_active_solver
+from optichat.backend.tools.extract_tool import unique_component_name
+from optichat.backend.tools.gamspy_shortcuts import (
+    apply_modification,
+    extend_gamspy_model,
+    is_discrete_gamspy_model,
+    is_gamspy_model,
+)
+from optichat.backend.tools.metadata_store import (
+    add_model_to_metadata,
+    load_metadata,
+    save_metadata,
+    save_model_data,
+)
+from optichat.modeling.persistence import restore_model, save
+from optichat.modeling.solving import solve
+
 
 def load_model(version: str, models_dictionary: dict):
     """
@@ -44,19 +56,7 @@ def load_model(version: str, models_dictionary: dict):
     sol_status = info["obj"].get('sol_status', 'unknown')
     objval = info["obj"].get('value', 'unknown')
 
-    if info.get("modeling_language") == "GAMSPy":
-        if "local_path_to_object" not in info:
-            raise FileNotFoundError(
-                f"Model '{version}' was loaded before GAMSPy models were saved; "
-                "create a new chat with the model file to modify or re-solve it."
-            )
-        model = restore_gamspy_model(info["local_path_to_object"], info["gamspy_model_name"])
-    else:
-        model, file_name = restore_model_object(info["local_path_to_object"])
-
-        # remove dual suffix if exists so that it won't interfere with newly added constraints
-        if hasattr(model, 'dual'):
-            model.del_component(model.dual)
+    model = restore_model(workspace.model_objects_dir(), version)
 
     print(f"Model, in version of {version}, is loaded.")
     print(f"{version} Model status: {sol_status}")
@@ -134,14 +134,9 @@ def solve_model(model: pe.ConcreteModel, version: str, models_dictionary: dict, 
 
     time_limit_seconds = 180
     print(f"Solving model with time limit of {time_limit_seconds} seconds...")
-    if is_gamspy_model(model):
-        termination_condition = solve_gamspy_model(model, time_limit=time_limit_seconds)
-        info = extract_gamspy_model_info(model, termination_condition)
-        info.update({"modeling_language": "GAMSPy", "gamspy_model_name": model.name})
-    else:
-        solver = make_solver(time_limit=time_limit_seconds)
-        results = solver.solve(model, tee=False)
-        info = extract_model_info(model, results.solver.termination_condition)
+    solved = solve(model, get_active_solver(), time_limit=time_limit_seconds)
+    info = solved.extract()
+    save(solved, workspace.model_objects_dir(), version)
 
     sol_status = info["obj"].get('sol_status', 'unknown')
     objval = info["obj"].get('value', 'unknown')
@@ -152,14 +147,6 @@ def solve_model(model: pe.ConcreteModel, version: str, models_dictionary: dict, 
         print(f"Model, in version of {version}, is solved.")
     print(f"{version} Model status: {sol_status}")
     print(f"{version} Model optimal objective value: {objval}")
-
-    if is_gamspy_model(model):
-        local_path_to_object = save_gamspy_model(model, version)
-    else:
-        local_path_to_object = save_model_object(model, version)
-    info.update({
-        "local_path_to_object": local_path_to_object,
-    })
     print(f"Model, in version of {version}, is updated in the models_dictionary.")
 
     # Infer base model from version name

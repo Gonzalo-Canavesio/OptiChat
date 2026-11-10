@@ -8,8 +8,8 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "cloudpickle>=3.1.2",
     "fastapi>=0.136.1",
-    "gamspy>=1.29.1",
-    "google-adk>=2.9.2",
+    "gamspy>=1.30.0",
+    "google-adk>=2.14.1",
     "gurobipy>=13.0.1",
     "highspy>=1.15.1",
     "httpx>=0.28.1",
@@ -53,6 +53,7 @@ select = ["E", "F", "W", "I", "N", "UP"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-n auto"
 
 [tool.setuptools]
 packages = ["optichat"]

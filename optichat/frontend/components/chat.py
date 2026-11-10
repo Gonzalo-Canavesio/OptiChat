@@ -48,6 +48,7 @@ def _queue_chat_creation(
         profile_label=profile.label,
         solver=solver,
         chat_name=chat_name.strip(),
+        locale=st.context.locale,
     )
     return True
 

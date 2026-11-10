@@ -1,6 +1,7 @@
 import pyomo.environ as pyo
-from optichat.backend.config.solver import make_solver
+from optichat.backend.config.solver import get_active_solver
 import logging
+from optichat.modeling.pyomo.solver import make_solver
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -11,7 +12,7 @@ class ElasticInfeasibilityDiagnoser:
         self.original_constraints = {}
         self.elastic_slacks = {} # Map (constraint_name, index) -> slack_var
         self.elastic_constraints = {} # Map (constraint_name, index, type) -> constraint_data
-        self.solver = make_solver()
+        self.solver = make_solver(get_active_solver())
 
     def elasticize_model(self):
         """

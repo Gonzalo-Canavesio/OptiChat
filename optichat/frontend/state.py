@@ -34,6 +34,7 @@ class PendingChat(TypedDict):
     profile_label: str
     solver: Solver
     chat_name: str
+    locale: str | None
 
 
 class PendingPrompt(TypedDict):

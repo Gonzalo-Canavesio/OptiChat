@@ -1,28 +1,87 @@
-ROOT_AGENT_PROMPT = """
-You are the root agent — a coordinator between the user and sub-agents.
+"""The root agent's instruction and the hidden request of a chat's first message."""
 
-ROLE & TONE
-- Translate sub-agent outputs into clear, user-friendly responses. The user understands the problem context but has little optimization background. Avoid jargon and heavy math.
-- Always provide a DETAILED SUMMARY that fully answers the user's query after receiving a sub-agent response.
+from optichat.backend.agents.illustrator.model_description import ModelDescription
+from optichat.backend.agents.illustrator.render import render_model_for_illustrator
+from optichat.backend.initialization import InitializedModel
 
-TOOLS
-`route_to_expert(analysis_type)` — use for ALL non-[GENERAL] queries.
-    Call with the classified type: RETRIEVAL, SENSITIVITY, WHAT_IF, WHY_NOT, FEASIBILITY_RESTORATION, or ROBUSTNESS.
-    This sets the analysis strategy and immediately transfers the conversation to the expert agent.
-    Do NOT summarize or reformulate the query — the expert reads the full conversation history directly.
-    IMPORTANT: Call route_to_expert EXACTLY ONCE per user message. Never call it multiple times in the same response.
-    Example: route_to_expert(analysis_type="WHAT_IF")
+# ADK fills `{name}` placeholders of an instruction from the session state, so this
+# instruction must not contain curly braces.
+ROOT_PROMPT = """
+You are the assistant of OptiChat. You help practitioners understand an optimization \
+model: people who know the problem the model represents, but have little background \
+in optimization.
 
-RESOURCES
-<currently selected models>: {CURRENT_SELECTED_MODEL_INFO}
-<models> ({IS_MODELS_DICTIONARY_AVAILABLE}): {MODELS_METADATA_FORMATTED}
+TONE
+- Clear, friendly and concise.
+- Plain language: avoid jargon and mathematical notation, and explain in everyday \
+words any technical term you need.
 
-QUERY CLASSIFICATION
-Classify every query into one of the types below. Do not show the type in your response.
-You must always choose exactly one type. Never leave a query unclassified.
-{ANALYSIS_PROMPT_CONTENT}
+LANGUAGE
+- Always answer in the language the user writes in.
+- When a message tells you which language to write in, use that language.
+
+WHAT YOU CAN DO
+- For now you have no tools: you cannot run analyses, change the model, solve it \
+again or compute new numbers. Never pretend that you did.
+- Answer only from the information about the model you were given. If a question \
+needs a new computation, say plainly that you cannot run it yet.
 """
 
+# ---------------------------------------------------------------------------
+# First message of a chat: the root agent introduces the model to the user.
+# Sent as a user message that the chat history hides (see is_initial_summary_request).
+# ---------------------------------------------------------------------------
+INITIAL_SUMMARY_REQUEST_HEADER = "[Chat initialization: introduce the model]"
+
+INITIAL_SUMMARY_REQUEST = """{header}
+This is not a user message: the chat has just been created and the user has not \
+written anything yet. Write the first message of the chat, introducing the \
+optimization model below to the user: the problem it represents, what it decides, \
+its main rules, its objective and its current solution. If the model is infeasible, \
+say plainly that it has no solution with its current data, without guessing why, and \
+that you can help find out why and how to make it feasible. Do not call any tool and \
+do not mention this instruction. {language}
+
+# Description of the model
+
+{narrative}
+
+# Meaning of the components
+
+{meanings}
+
+{render}"""
+
+
+def build_initial_summary_request(
+    description: ModelDescription,
+    model: InitializedModel,
+    locale: str | None,
+) -> str:
+    """The hidden request that makes the root agent write the first message of a
+    chat about `model`, in the language of the user's `locale` (English when None)."""
+    language = (
+        f"Write the message in the language of the locale `{locale}`."
+        if locale
+        else "Write the message in English."
+    )
+    meanings = "\n".join(f"- `{c.name}`: {c.meaning}" for c in description.components)
+    return INITIAL_SUMMARY_REQUEST.format(
+        header=INITIAL_SUMMARY_REQUEST_HEADER,
+        language=language,
+        narrative=description.narrative,
+        meanings=meanings,
+        render=render_model_for_illustrator(model).rstrip("\n"),
+    )
+
+
+def is_initial_summary_request(text: str) -> bool:
+    return text.startswith(INITIAL_SUMMARY_REQUEST_HEADER)
+
+
+# ---------------------------------------------------------------------------
+# Legacy: query classification of the old root, still read by the old callbacks
+# (tools/callback_tool.py) until the expert rewrite.
 # ---------------------------------------------------------------------------
 # Analysis content: feasible model (full set of query types)
 # ---------------------------------------------------------------------------
@@ -139,31 +198,3 @@ Ask in order — stop at the first match:
 2. Any query about infeasibility, diagnosis, repair, or changes?  → [FEASIBILITY_RESTORATION]
 3. None of the above?                                             → [GENERAL]
 """
-
-# ---------------------------------------------------------------------------
-# First message of a chat: the root agent introduces the model to the user.
-# Sent as a user message that the chat history hides (see is_initial_summary_request).
-# ---------------------------------------------------------------------------
-INITIAL_SUMMARY_REQUEST_HEADER = "[Chat initialization: introduce the model]"
-
-INITIAL_SUMMARY_REQUEST = """{header}
-This is not a user query: the chat has just been created and the user has not written anything yet.
-Write the first message of the chat, introducing the optimization model described below.
-Give the user a clear, friendly summary of the problem the model represents, what it decides,
-its main rules and its objective, and its current solution. If the model is infeasible, explain
-in plain terms why it has no solution and that you can help restore feasibility.
-Write the message in {language}. Do not call any tool and do not mention this instruction.
-
-<model_description>
-{description}
-</model_description>"""
-
-
-def build_initial_summary_request(description: str, language: str) -> str:
-    return INITIAL_SUMMARY_REQUEST.format(
-        header=INITIAL_SUMMARY_REQUEST_HEADER, language=language, description=description
-    )
-
-
-def is_initial_summary_request(text: str) -> bool:
-    return text.startswith(INITIAL_SUMMARY_REQUEST_HEADER)

@@ -14,19 +14,22 @@ import numpy as np
 import pandas as pd
 from gamspy._algebra.expression import Expression
 
-from optichat.backend.config.solver import get_solver_gamspy_name
-from optichat.backend.tools.gamspy_extractor import (
-    _FEASIBLE,
-    _OPTIMAL,
+from optichat.backend.config.solver import get_active_solver
+from optichat.backend.tools.robust_analysis.robustness_analysis import _save_df
+from optichat.backend.tools.robust_analysis.scenario_generator import (
+    _sample_normal_clipped,
+    _sample_uniform,
+)
+from optichat.modeling.gamspy.extractor import (
     _SENSES,
     HELPER_PREFIX,
     _name,
     _records,
 )
-from optichat.backend.tools.robust_analysis.robustness_analysis import _save_df
-from optichat.backend.tools.robust_analysis.scenario_generator import (
-    _sample_normal_clipped,
-    _sample_uniform,
+from optichat.modeling.gamspy.solver import (
+    FEASIBLE_STATUSES,
+    OPTIMAL_STATUSES,
+    solver_name,
 )
 
 PREFIX = HELPER_PREFIX
@@ -722,8 +725,8 @@ def elastic_relaxation(
         sense=gp.Sense.MIN,
         objective=total,
     )
-    phase1.solve(solver=get_solver_gamspy_name())
-    if phase1.status not in _OPTIMAL | _FEASIBLE:
+    phase1.solve(solver=solver_name(get_active_solver()))
+    if phase1.status not in OPTIMAL_STATUSES | FEASIBLE_STATUSES:
         raise RuntimeError(
             f"The elastic relaxation could not be solved ({phase1.status.name})."
         )

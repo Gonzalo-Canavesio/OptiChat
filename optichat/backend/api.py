@@ -1,83 +1,144 @@
 import asyncio
-import logging
 import os
 import re
-import shutil
 import uuid
-from collections.abc import Generator
-from contextlib import contextmanager
-from datetime import datetime
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from google.adk.runners import Runner
-from google.adk.sessions import DatabaseSessionService, Session
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from google.adk.events import Event
+from google.adk.sessions import Session
 from google.genai import types
-from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
-from optichat.backend.agents.illustrator.agent import create_illustrator_agent
 from optichat.backend.agents.illustrator.description import (
     DescriptionError,
+    PaperError,
+    check_paper,
     describe_model,
 )
-from optichat.backend.agents.root.agent import create_root_agent
-from optichat.backend.agents.root.prompt import (
-    build_initial_summary_request,
-    is_initial_summary_request,
+from optichat.backend.chat_state import ChatState
+from optichat.backend.chats import (
+    APP_NAME,
+    ChatDetail,
+    ChatStore,
+    ChatSummary,
+    FileNameError,
 )
-from optichat.backend.config.constants import (
-    CHAT_CREATED_AT,
-    CHAT_LANGUAGE,
-    CHAT_MODELING_LANGUAGE,
-    CHAT_NAME,
-)
-from optichat.backend.config.solver import (
-    SolverNotAvailableError,
-    get_solver_gamspy_name,
-    make_solver,
-    normalize_solver,
-    use_solver,
-)
-from optichat.backend.config.workspace import use_workspace
+from optichat.backend.config.repl import discard_chat_repl
 from optichat.backend.initialization import ModelLoadError, initialize_chat
-from optichat.backend.tools.timing_tracker import use_tracker
-from optichat.llm.catalog import accepts_pdf
-from optichat.llm.credentials import get_llm_credential_by_label
+from optichat.backend.runs import FirstMessageError, write_first_message
 from optichat.llm.models import ProfileConfig
 from optichat.llm.profiles import get_llm_profile_by_label
-
-# Disable OpenTelemetry to avoid context management issues (same as agent.py)
-os.environ["OTEL_SDK_DISABLED"] = "true"
-logging.getLogger("opentelemetry").setLevel(logging.ERROR)
-
-APP_NAME = "backend"
-USER_ID = "local"
+from optichat.modeling.loading import base_version
+from optichat.modeling.solvers import Solver
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-DATA_DIR = Path(os.getenv("OPTICHAT_DATA_DIR", ROOT / ".optichat"))
-CHATS_DIR = DATA_DIR / "chats"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-CHATS_DIR.mkdir(parents=True, exist_ok=True)
 
-sessions = DatabaseSessionService(db_url=f"sqlite+aiosqlite:///{DATA_DIR / 'chats.db'}")
-
-# Solver, workspace and timing tracker are scoped to each run, but the tools still share
-# a few process-wide objects (e.g. the python REPL namespace), so runs are serialized.
-_run_lock = asyncio.Lock()
-_agents: dict[str, Any] = {}
-
-app = FastAPI(title="OptiChat API")
+MAX_LOCALE_LENGTH = 35
+"""Most characters of a locale (BCP 47 language tags are rarely longer)."""
+_LOCALE_PATTERN = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*")
+"""A BCP 47-like language tag: a language and optional subtags (e.g. "es-AR")."""
 
 
-class MessageRequest(BaseModel):
-    message: str
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    data_dir = Path(os.getenv("OPTICHAT_DATA_DIR", ROOT / ".optichat"))
+    app.state.store = ChatStore(data_dir)
+    yield
+
+
+app = FastAPI(title="OptiChat API", lifespan=_lifespan)
+
+
+def _get_store(request: Request) -> ChatStore:
+    return request.app.state.store
+
+
+Store = Annotated[ChatStore, Depends(_get_store)]
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(
+    request: Request, error: RequestValidationError
+) -> JSONResponse:
+    """Invalid requests are reported in one message, as the frontend shows it as is."""
+    messages = []
+    for e in error.errors():
+        # A ValueError's own message, without the "Value error, " Pydantic adds
+        cause = e.get("ctx", {}).get("error")
+        message = str(cause) if isinstance(cause, ValueError) else e["msg"]
+        # The location starts with where the field was sent (body, query...)
+        field = ".".join(str(part) for part in e["loc"][1:])
+        messages.append(f"{field}: {message}" if field else message)
+    return JSONResponse(status_code=422, content={"detail": "; ".join(messages)})
+
+
+@app.exception_handler(FileNameError)
+@app.exception_handler(PaperError)
+@app.exception_handler(ModelLoadError)
+async def _client_error(request: Request, error: Exception) -> JSONResponse:
+    """Errors caused by what the client sent, whose message says how to fix it."""
+    return JSONResponse(status_code=422, content={"detail": str(error)})
+
+
+@app.exception_handler(DescriptionError)
+@app.exception_handler(FirstMessageError)
+async def _llm_error(request: Request, error: Exception) -> JSONResponse:
+    """The LLM, an upstream service, did not give a usable answer."""
+    return JSONResponse(status_code=502, content={"detail": str(error)})
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(request: Request, error: Exception) -> JSONResponse:
+    """Any other error, with its type and message, as the frontend shows it as is."""
+    return JSONResponse(
+        status_code=500, content={"detail": f"{type(error).__name__}: {error}"}
+    )
+
+
+class RunSettings(BaseModel):
+    """The LLM profile and solver a run uses, chosen in the frontend."""
+
     profile_label: str
-    solver: str
+    solver: Solver
 
 
-# ----------------------------------------------------------------------- agents
+class MessageRequest(RunSettings):
+    message: str
+
+
+class ChatCreationForm(RunSettings):
+    chat_name: str = ""
+    model_file: UploadFile
+    data_files: list[UploadFile] = []
+    model_paper: UploadFile | None = None
+    locale: str | None = None
+    """The user's browser locale (e.g. "es-AR"), the language of the chat title."""
+
+    @field_validator("chat_name")
+    @classmethod
+    def _single_line(cls, chat_name: str) -> str:
+        """The name is shown in one line: whitespace runs become one space."""
+        return " ".join(chat_name.split())
+
+    @field_validator("locale")
+    @classmethod
+    def _language_tag(cls, locale: str | None) -> str | None:
+        """A language tag such as "es-AR", stripped; None if it is empty."""
+        if locale is None or not locale.strip():
+            return None
+        locale = locale.strip()
+        if len(locale) > MAX_LOCALE_LENGTH or not _LOCALE_PATTERN.fullmatch(locale):
+            raise ValueError(
+                f"'{locale}' is not a valid locale: it must be a language tag such as "
+                f"'en' or 'es-AR', of at most {MAX_LOCALE_LENGTH} characters."
+            )
+        return locale
 
 
 def _get_profile(label: str) -> ProfileConfig:
@@ -87,282 +148,107 @@ def _get_profile(label: str) -> ProfileConfig:
     return profile
 
 
-def _get_root_agent(profile: ProfileConfig, solver: str):
-    """One agent tree per (profile settings, solver); rebuilt if the profile changes."""
-    key = f"root|{profile.model_dump_json()}|{solver}"
-    if key not in _agents:
-        _agents[key] = create_root_agent(profile, workflow="default")
-    return _agents[key]
-
-
-def _get_illustrator_agent(profile: ProfileConfig):
-    key = f"illustrator|{profile.model_dump_json()}"
-    if key not in _agents:
-        _agents[key] = create_illustrator_agent(profile)
-    return _agents[key]
-
-
-def _prepare_run(profile_label: str, solver_label: str, modeling_language: str | None):
-    """Profile and solver for a run, failing early if the solver cannot be used.
-
-    A chat being created has no modeling language yet (it is detected from the model
-    file), so the solver is not checked; solving the model reports the problem.
-    """
-    try:
-        solver = normalize_solver(solver_label)
-    except ValueError as e:
-        raise HTTPException(422, str(e)) from e
-    profile = _get_profile(profile_label)
-    try:
-        with use_solver(solver):
-            # fail early with a clear message if the solver cannot be used
-            if modeling_language == "GAMSPy":
-                get_solver_gamspy_name()
-            elif modeling_language is not None:
-                make_solver()
-    except SolverNotAvailableError as e:
-        raise HTTPException(422, str(e)) from e
-    return profile, solver
-
-
-@contextmanager
-def _chat_context(chat_id: str, solver: str) -> Generator[None]:
-    """The chat's workspace, solver and timing tracker, for initialization and runs."""
-    with (
-        use_workspace(CHATS_DIR / chat_id / "artifacts"),
-        use_solver(solver),
-        use_tracker(),
-    ):
-        yield
-
-
-async def _run_agent(chat_id: str, content: types.Content, profile, solver) -> None:
-    runner = Runner(
-        app_name=APP_NAME,
-        agent=_get_root_agent(profile, solver),
-        session_service=sessions,
-    )
-    try:
-        with _chat_context(chat_id, solver):
-            async for _ in runner.run_async(
-                user_id=USER_ID, session_id=chat_id, new_message=content
-            ):
-                pass
-    except Exception as e:
-        logger.exception("Agent run failed")
-        raise HTTPException(500, f"{type(e).__name__}: {e}") from e
-
-
-# --------------------------------------------------------------------- chat data
-
-
-def _chat_summary(session: Session) -> dict[str, Any]:
-    state = session.state
-    return {
-        "id": session.id,
-        "name": state[CHAT_NAME],
-        "modeling_language": state[CHAT_MODELING_LANGUAGE],
-        "created_at": state[CHAT_CREATED_AT],
-    }
-
-
-def _chat_messages(session: Session) -> list[dict[str, Any]]:
-    """Rebuild the visible conversation from the stored ADK events."""
-    messages: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    current_invocation = None
-    for event in session.events:
-        parts = event.content.parts if event.content and event.content.parts else []
-        if event.author == "user":
-            text = "".join(p.text or "" for p in parts).strip()
-            if text and not is_initial_summary_request(text):
-                messages.append({"role": "user", "content": text})
-            current = None
-            continue
-        for part in parts:
-            if not part.text:
-                continue
-            if current is None or event.invocation_id != current_invocation:
-                current = {"role": "assistant", "content": "", "thought": ""}
-                messages.append(current)
-                current_invocation = event.invocation_id
-            field = "thought" if part.thought else "content"
-            current[field] += ("\n\n" if current[field] else "") + part.text.strip()
-    for message in messages:
-        if message["role"] == "assistant" and not message["thought"]:
-            message.pop("thought")
-    return [m for m in messages if m["content"] or m.get("thought")]
-
-
-async def _get_session(chat_id: str) -> Session:
-    session = await sessions.get_session(
-        app_name=APP_NAME, user_id=USER_ID, session_id=chat_id
-    )
+async def _get_session(store: ChatStore, chat_id: str) -> Session:
+    session = await store.get_session(chat_id)
     if session is None:
         raise HTTPException(404, f"Chat '{chat_id}' not found.")
     return session
 
 
-async def _chat_detail(chat_id: str) -> dict[str, Any]:
-    session = await _get_session(chat_id)
-    return {**_chat_summary(session), "messages": _chat_messages(session)}
+async def _new_chat_id(store: ChatStore) -> str:
+    """A chat id that no chat uses."""
+    while True:
+        chat_id = uuid.uuid4().hex[:12]
+        if not await store.chat_exists(chat_id):
+            return chat_id
 
 
-# --------------------------------------------------------------------- creation
+# TODO: remove once the root answers the user's messages (v1); its runs store their
+# own messages
+async def _add_toy_message(
+    store: ChatStore, chat_id: str, role: str, text: str
+) -> None:
+    """Store a message in the chat's session, as an agent run stores its own."""
+    is_user = role == "user"
+    event = Event(
+        invocation_id=Event.new_id(),
+        author="user" if is_user else APP_NAME,
+        content=types.Content(
+            role="user" if is_user else "model", parts=[types.Part(text=text)]
+        ),
+    )
+    await store.sessions.append_event(await _get_session(store, chat_id), event)
 
 
-def _save_upload(upload: UploadFile, directory: Path) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / (Path(upload.filename or "upload").name)
-    with path.open("wb") as out:
-        shutil.copyfileobj(upload.file, out)
-    return path
-
-
-def _build_config(model: Path) -> dict[str, Any]:
-    return {
-        "model_name": model.stem,
-        "models": {
-            "local_resources": [str(model)],
-            "is_solved": False,
-            "is_lp": False,
-        },
-        "models_code": {"local_resources": [str(model)]},
-    }
+async def _chat_detail(store: ChatStore, chat_id: str) -> ChatDetail:
+    return ChatDetail.from_session(await _get_session(store, chat_id))
 
 
 @app.get("/chats")
-async def list_chats() -> list[dict[str, Any]]:
-    response = await sessions.list_sessions(app_name=APP_NAME, user_id=USER_ID)
-    ordered = sorted(response.sessions, key=lambda s: s.last_update_time, reverse=True)
-    return [_chat_summary(s) for s in ordered]
+async def list_chats(store: Store) -> list[ChatSummary]:
+    return [ChatSummary.from_session(s) for s in await store.list_sessions()]
 
 
-@app.get("/chats/{chat_id}")
-async def get_chat(chat_id: str) -> dict[str, Any]:
-    return await _chat_detail(chat_id)
+@app.get("/chats/{chat_id}", response_model_exclude_defaults=True)
+async def get_chat(chat_id: str, store: Store) -> ChatDetail:
+    return await _chat_detail(store, chat_id)
 
 
-@app.post("/chats")
+@app.post("/chats", response_model_exclude_defaults=True)
 async def create_chat(
-    profile_label: str = Form(...),
-    solver: str = Form(...),
-    chat_name: str = Form(""),
-    model_file: UploadFile = File(...),
-    data_files: list[UploadFile] | None = File(None),
-    model_paper: UploadFile | None = File(None),
-) -> dict[str, Any]:
-    model_name = Path(model_file.filename or "").name
-    if not model_name.endswith(".py"):
-        raise HTTPException(422, "The model file must be a .py file.")
-    # The model and its data files share a directory, so names must not collide.
-    data_names = [Path(f.filename or "").name for f in data_files or []]
-    if model_name in data_names or len(set(data_names)) != len(data_names):
-        raise HTTPException(
-            422, "The model and data files must all have different file names."
+    form: Annotated[ChatCreationForm, Form()], store: Store
+) -> ChatDetail:
+    profile = _get_profile(form.profile_label)
+    chat_id = await _new_chat_id(store)
+
+    if form.model_paper:
+        check_paper(form.model_paper.filename or "", profile)
+
+    try:
+        model_path = store.save_model(chat_id, form.model_file, form.data_files)
+        paper_path = (
+            store.save_paper(chat_id, form.model_paper) if form.model_paper else None
         )
-
-    async with _run_lock:
-        profile, solver_key = _prepare_run(profile_label, solver, None)
-        if model_paper:
-            _check_paper_format(model_paper, profile)
-
-        chat_id = uuid.uuid4().hex[:12]
-        chat_dir = CHATS_DIR / chat_id
-        try:
-            # The model runs from this directory and reads its data files from it
-            model = _save_upload(model_file, chat_dir / "model")
-            for data_file in data_files or []:
-                _save_upload(data_file, chat_dir / "model")
-            paper = (
-                _save_upload(model_paper, chat_dir / "paper") if model_paper else None
-            )
-            with _chat_context(chat_id, solver_key):
-                chat = initialize_chat(_build_config(model))
-                description = await describe_model(
-                    _get_illustrator_agent(profile), chat, paper
-                )
-        except Exception as e:
-            shutil.rmtree(chat_dir, ignore_errors=True)
-            raise _creation_error(e) from e
-
-        await sessions.create_session(
-            app_name=APP_NAME,
-            user_id=USER_ID,
-            session_id=chat_id,
-            state={
-                **chat.state,
-                CHAT_NAME: re.sub(r"\s+", " ", chat_name).strip() or description.title,
-                CHAT_LANGUAGE: description.language,
-                CHAT_CREATED_AT: datetime.now().isoformat(timespec="seconds"),
-            },
+        model_objects_dir = store.model_objects_dir(chat_id)
+        # The diagnosis of an infeasible model is saved with the base version, for
+        # the user's later questions; the first message does not use it
+        model, _ = await asyncio.to_thread(
+            initialize_chat, model_path, form.solver, model_objects_dir
         )
-        summary_request = build_initial_summary_request(
-            description.narrative, description.language
+        version = base_version(model_path)
+        description = await describe_model(
+            profile,
+            model,
+            model_path.parent,
+            paper_path,
+            form.locale,
         )
-        try:
-            await _run_agent(
-                chat_id,
-                types.Content(role="user", parts=[types.Part(text=summary_request)]),
-                profile,
-                solver_key,
-            )
-        except Exception:
-            await sessions.delete_session(
-                app_name=APP_NAME, user_id=USER_ID, session_id=chat_id
-            )
-            shutil.rmtree(chat_dir, ignore_errors=True)
-            raise
-
-    return await _chat_detail(chat_id)
-
-
-def _check_paper_format(paper: UploadFile, profile: ProfileConfig) -> None:
-    """A PDF paper is sent as is to the illustrator, so its model must accept PDFs."""
-    if Path(paper.filename or "").suffix.lower() != ".pdf":
-        return
-    label = profile.illustrator_agent.credential_label
-    credential = get_llm_credential_by_label(label)
-    if credential is None:
-        raise HTTPException(
-            422,
-            f"The connection '{label}' of the profile '{profile.label}' is not "
-            "configured.",
+        store.save_initialized_chat(chat_id, model, description)
+        state = ChatState(
+            chat_name=form.chat_name or description.title,
+            base_version=version,
         )
-    model = profile.illustrator_agent.llm_model
-    if not accepts_pdf(credential, model):
-        raise HTTPException(
-            422,
-            f"The illustrator model of the profile '{profile.label}' ({model}) does "
-            "not accept PDF files. Upload the paper as a .md or .txt file, or use a "
-            "profile whose illustrator model accepts PDFs.",
+        await store.create_session(chat_id, state)
+        await write_first_message(
+            store, chat_id, profile, description, model, form.locale
         )
+    except Exception:
+        await store.discard_chat(chat_id)
+        discard_chat_repl(chat_id)
+        raise
+
+    return await _chat_detail(store, chat_id)
 
 
-def _creation_error(error: Exception) -> HTTPException:
-    if isinstance(error, ModelLoadError):
-        return HTTPException(
-            422,
-            f"The model could not be loaded ({error}). Check that the .py file "
-            "defines a Pyomo or GAMSPy model and that every data file it reads was "
-            "uploaded.",
-        )
-    if isinstance(error, DescriptionError):
-        return HTTPException(
-            502, f"The model description could not be generated: {error}"
-        )
-    logger.opt(exception=error).error("Chat creation failed")
-    return HTTPException(500, f"{type(error).__name__}: {error}")
-
-
-@app.post("/chats/{chat_id}/messages")
-async def send_message(chat_id: str, request: MessageRequest) -> dict[str, Any]:
-    session = await _get_session(chat_id)
-    modeling_language = session.state[CHAT_MODELING_LANGUAGE]
-    async with _run_lock:
-        profile, solver = _prepare_run(
-            request.profile_label, request.solver, modeling_language
-        )
-        content = types.Content(role="user", parts=[types.Part(text=request.message)])
-        await _run_agent(chat_id, content, profile, solver)
-    return await _chat_detail(chat_id)
+@app.post("/chats/{chat_id}/messages", response_model_exclude_defaults=True)
+async def send_message(
+    chat_id: str, request: MessageRequest, store: Store
+) -> ChatDetail:
+    await _get_session(store, chat_id)
+    _get_profile(request.profile_label)
+    # TODO: run the root agent instead of answering with a toy message
+    await _add_toy_message(store, chat_id, "user", request.message)
+    await _add_toy_message(
+        store, chat_id, "assistant", f"Toy reply to: {request.message}"
+    )
+    return await _chat_detail(store, chat_id)

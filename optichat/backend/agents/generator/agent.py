@@ -13,7 +13,7 @@ from google.adk.events import Event, EventActions
 from google.genai import types
 from langchain_experimental.utilities import PythonREPL
 from loguru import logger
-from pydantic import Field, PrivateAttr
+from pydantic import Field
 
 from optichat.backend.agents.generator.prompt import get_coder_prompt
 from optichat.backend.config.constants import (
@@ -23,6 +23,7 @@ from optichat.backend.config.constants import (
     MODELS_DICTIONARY,
 )
 from optichat.backend.config.llm import get_litellm_params
+from optichat.backend.config.repl import chat_repl
 from optichat.backend.tools.callback_tool import _get_source_code_for_prompt
 from optichat.llm.models import ProfileConfig
 
@@ -149,13 +150,15 @@ class CoderAgent(BaseAgent):
     """
 
     llm_params: dict = Field(default_factory=dict, repr=False)
-    _repl: PythonREPL = PrivateAttr(default_factory=PythonREPL)
 
     async def _run_async_impl(
         self, ctx: InvocationContext
     ) -> AsyncGenerator[Event, None]:
 
         state = ctx.session.state
+        # The agent is shared by the chats of a profile, so the REPL is the chat's.
+        # The chat is the run's: inside an AgentTool, ctx.session is a child session.
+        repl = chat_repl()
 
         user_instruction = _get_last_user_text(ctx)
         if not user_instruction:
@@ -177,7 +180,7 @@ class CoderAgent(BaseAgent):
             modeling_language=state.get(CHAT_MODELING_LANGUAGE, "Pyomo"),
         )
 
-        _inject_state_into_repl(self._repl, state)
+        _inject_state_into_repl(repl, state)
 
         execution_log = []
         messages = [
@@ -223,7 +226,7 @@ class CoderAgent(BaseAgent):
                 try:
                     repl_result = str(
                         await asyncio.wait_for(
-                            asyncio.to_thread(self._repl.run, code),
+                            asyncio.to_thread(repl.run, code),
                             timeout=180.0,
                         )
                     )
@@ -263,7 +266,7 @@ class CoderAgent(BaseAgent):
             f"[CoderAgent] Done — {len(combined)} chars, {iteration} iteration(s)"
         )
 
-        updated_models = self._repl.globals.get(MODELS_DICTIONARY.lower(), {})
+        updated_models = repl.globals.get(MODELS_DICTIONARY.lower(), {})
         final_models = (
             updated_models if updated_models else state.get(MODELS_DICTIONARY, {})
         )

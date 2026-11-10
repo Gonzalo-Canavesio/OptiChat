@@ -1,8 +1,5 @@
 # Chat metadata, set when the chat is created
 CHAT_NAME = "chat_name"
-CHAT_CREATED_AT = "chat_created_at"
-# Natural language of the chat (e.g. "Spanish"), detected from the model code and paper
-CHAT_LANGUAGE = "chat_language"
 
 USER_QUERY = "USER_QUERY"
 CURRENT_SELECTED_MODEL = "CURRENT_SELECTED_MODEL"

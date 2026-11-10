@@ -63,7 +63,8 @@ ParamLike = Union["Param", "ParamData"]
 
 # Use your existing generator
 from optichat.backend.tools.robust_analysis.scenario_generator import generate_scenarios_from_model
-from optichat.backend.config.solver import get_solver_pyomo_name
+from optichat.backend.config.solver import get_active_solver
+from optichat.modeling.pyomo.solver import solver_name
 
 __all__ = ["run_robustness"]
 
@@ -108,7 +109,7 @@ def _solve_once(
     RuntimeError
         If no supported LP/MIP solver is available.
     """
-    solver = solver or get_solver_pyomo_name()
+    solver = solver or solver_name(get_active_solver())
     sf = pyo.SolverFactory(solver)
     if not sf.available():
         for cand in ("cbc", "glpk", "highs"):

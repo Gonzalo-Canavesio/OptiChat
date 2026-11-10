@@ -150,6 +150,28 @@ def test_create_chat_without_data_or_paper_uploads_only_the_model(backend):
     assert files == [("model_file", "model.py", "text/x-python", b"print(1)")]
 
 
+def test_create_chat_sends_the_locale(backend):
+    requests, responses = backend
+    responses["POST /chats"] = httpx.Response(200, json={"id": "new"})
+
+    create_chat(
+        model_file=uploaded_file("model.py", b"print(1)"),
+        data_files=None,
+        model_paper=None,
+        profile_label="profile",
+        solver=Solver.HIGHS,
+        locale="es-AR",
+    )
+
+    fields, _ = multipart(requests[0])
+    assert fields == {
+        "profile_label": "profile",
+        "solver": "highs",
+        "chat_name": "",
+        "locale": "es-AR",
+    }
+
+
 @pytest.mark.parametrize(
     ("route", "call"),
     [
