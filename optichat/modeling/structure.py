@@ -11,6 +11,9 @@ Index = tuple[Label, ...]
 component is scalar."""
 ConstraintSense = Literal["==", "<=", ">=", "range", "nonbinding"]
 """The relation of a constraint instance."""
+ExpressionForm = Literal["symbolic", "first_instance"]
+"""How to read the `expression` of an indexed constraint or named expression (see
+`ModelStructure.expression_form`)."""
 
 
 def _distinct[T](values: tuple[T, ...] | None, what: str) -> tuple[T, ...] | None:
@@ -87,7 +90,8 @@ class ParameterValue(_Frozen):
     vehicles of each request). None when the component exists but has no value (a
     scalar parameter without one), or when its value is not a number, a text or a
     list of labels (a dict, an object). An index of an indexed parameter without a
-    value is not listed at all (see `Parameter.values`). A number is always a
+    value is not listed at all (see `Parameter.values` and
+    `ModelStructure.unlisted_parameter_value`). A number is always a
     float, also when the model wrote an int: GAMS stores every number as a float,
     and the extractions convert them too. The labels of a list keep their type
     (an int label stays an int), and a numeric text stays a text."""
@@ -95,10 +99,8 @@ class ParameterValue(_Frozen):
 
 class Parameter(_IndexedComponent):
     values: tuple[ParameterValue, ...]
-    """Its values, in the modeling language's order, which may leave out indexes.
-    GAMS stores no value for zeros, so in a GAMSPy model an index left out has the
-    value 0. In a Pyomo model an index left out has no value (a sparse Param
-    without `default`); with a `default`, every index has a value and is listed.
+    """Its values, in the modeling language's order, which may leave out indexes:
+    the value of an index left out is `ModelStructure.unlisted_parameter_value`.
     A scalar parameter always has exactly one value, None if it has none."""
     mutable: bool = True
     """Whether its value can change in the built model without rebuilding it.
@@ -146,9 +148,9 @@ class Constraint(_IndexedComponent):
 
     expression: str
     """Symbolic expression with its relation (e.g. "x <= c", "x =l= c", or a Pyomo
-    ranged "lb <= x <= ub"). For GAMS, the symbolic definition shared by every
-    instance; for an indexed Pyomo constraint, its first instance, as an example
-    (Pyomo keeps no generic form)."""
+    ranged "lb <= x <= ub"). For an indexed constraint, either the symbolic
+    definition shared by every instance or its first instance, as an example, as
+    `ModelStructure.expression_form` says."""
     size: int | None = Field(default=None, ge=1)
     """Number of instances: 1 for a scalar constraint. It can be fewer than the
     combinations of its index sets, for a constraint defined only where a condition
@@ -215,9 +217,9 @@ class NamedExpression(_IndexedComponent):
 
     expression: str
     """Its symbolic expression, without a relation (e.g. "cost[a]*x[a] +
-    cost[b]*x[b]"); for an indexed one, its first instance, as an example (Pyomo
-    keeps no generic form). Empty when that instance has no expression yet (an
-    Expression declared without one, to be set later)."""
+    cost[b]*x[b]"); for an indexed one, the symbolic definition or its first
+    instance, as `ModelStructure.expression_form` says. Empty when the expression
+    shown has none yet (an Expression declared without one, to be set later)."""
     size: int | None = Field(default=None, ge=1)
     """Number of instances: 1 for a scalar named expression. None when
     unknown."""
@@ -264,6 +266,19 @@ class ModelStructure(_Frozen):
     problem_type: Literal["LP", "MIP", "other"]
     """LP or MIP, the problems OptiChat analyzes; "other" for any model that is
     neither (nonlinear, quadratic, MCP, CNS...)."""
+    expression_form: ExpressionForm
+    """How to read the `expression` of an indexed constraint or named expression,
+    which depends on the modeling language: "symbolic" if it is the definition
+    shared by every instance, written over the names of its sets (GAMSPy);
+    "first_instance" if it is the expression of its first instance, an example,
+    because the language keeps no generic form (Pyomo). Each language's
+    extraction must set it."""
+    unlisted_parameter_value: float | None
+    """The value of an index of an indexed parameter that `Parameter.values` does
+    not list, which depends on the modeling language: 0.0 in GAMSPy, which stores
+    no zeros; None in Pyomo, where an index not listed has no value (a sparse
+    Param without `default`; with a `default`, every index is listed). Each
+    language's extraction must set it."""
 
     @model_validator(mode="after")
     def _check(self) -> Self:

@@ -4,6 +4,7 @@ from optichat.backend.initialization import InitializedModel, UploadedFile
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.structure import (
     Constraint,
+    ExpressionForm,
     Index,
     IndexedSet,
     Label,
@@ -24,23 +25,19 @@ counted."""
 MAX_EXPRESSION_CHARS = 1500
 """Most characters shown of one expression; the rest are counted."""
 
-_EXPRESSION_NOTES = {
-    "Pyomo": (
+EXPRESSION_NOTES: dict[ExpressionForm, str] = {
+    "first_instance": (
         "The expression of an indexed component is its first instance, as an "
-        "example: Pyomo keeps no generic form."
+        "example: the modeling language keeps no generic form."
     ),
-    "GAMSPy": (
-        "The expression of an equation is its symbolic definition, shared by "
-        "every instance."
+    "symbolic": (
+        "The expression of an indexed component is its symbolic definition, "
+        "shared by every instance."
     ),
 }
-_PARAMETER_NOTES = {
-    "Pyomo": "The values counted are the indexes that have one; any other index "
-    "has no value.",
-    "GAMSPy": "The values counted are the indexes GAMS stores; any other index has "
-    "the value 0 (GAMS stores no zeros).",
-}
-_IMMUTABLE_NOTE = (
+"""How to read the expression of an indexed constraint or named expression, by
+the structure's `expression_form`."""
+IMMUTABLE_NOTE = (
     "An immutable parameter is replaced by its value when the model is built: "
     "expressions show the number, not its name, and do not list it."
 )
@@ -49,11 +46,10 @@ _IMMUTABLE_NOTE = (
 def render_model_for_illustrator(model: InitializedModel) -> str:
     """`model` as the Markdown text the illustrator reads to describe it."""
     structure = model.structure
-    language = model.modeling_language
-    expression_note = _EXPRESSION_NOTES.get(language)
-    parameter_notes = [_PARAMETER_NOTES.get(language)]
+    expression_note = EXPRESSION_NOTES[structure.expression_form]
+    parameter_notes = [parameter_note(structure.unlisted_parameter_value)]
     if any(not p.mutable for p in structure.parameters):
-        parameter_notes.append(_IMMUTABLE_NOTE)
+        parameter_notes.append(IMMUTABLE_NOTE)
     blocks = [
         _overview(model),
         _section("Objective", [structure.objective], _objective),
@@ -78,6 +74,20 @@ def render_model_for_illustrator(model: InitializedModel) -> str:
         f"## Model file\n\n{_fenced(model.source_code, 'python')}",
     ]
     return "\n\n".join(block for block in blocks if block) + "\n"
+
+
+def parameter_note(unlisted_value: float | None) -> str:
+    """How to read the values listed of an indexed parameter, given the value of an
+    index not listed (the structure's `unlisted_parameter_value`)."""
+    if unlisted_value is None:
+        return (
+            "The values counted are the indexes that have one; any other index "
+            "has no value."
+        )
+    return (
+        "The values counted are the indexes the model stores; any other index has "
+        f"the value {_number(unlisted_value)} (it is not stored)."
+    )
 
 
 def render_diagnosis(diagnosis: Diagnosis) -> str:

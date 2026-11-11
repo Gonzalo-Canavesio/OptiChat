@@ -63,6 +63,10 @@ def model_structure(
             else None,
         ),
         problem_type=_problem_type(model, objective),
+        # Pyomo keeps no generic form of an indexed component, only its instances
+        expression_form="first_instance",
+        # An index a sparse Param does not list has no value
+        unlisted_parameter_value=None,
     )
 
 

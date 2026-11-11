@@ -77,6 +77,10 @@ def model_structure(
             objective_value=_number(model.objective_value) if solved else None,
         ),
         problem_type=_PROBLEM_TYPES.get(model.problem, "other"),
+        # An equation's definition is written over its sets, shared by every instance
+        expression_form="symbolic",
+        # GAMS stores no zeros, so an index not stored has the value 0
+        unlisted_parameter_value=0.0,
     )
 
 
