@@ -232,6 +232,7 @@ async def send_message(
 ) -> ChatDetail:
     await _get_session(store, chat_id)
     profile = _get_profile(request.profile_label)
-    # The root has no tools yet, so it needs no solver (request.solver)
+    # The root's tools only read the saved structure, so it needs no solver
+    # (request.solver)
     await answer_message(store, chat_id, profile, request.message)
     return await _chat_detail(store, chat_id)

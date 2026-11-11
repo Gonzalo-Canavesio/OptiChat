@@ -14,6 +14,8 @@ from google.genai import types
 from optichat.backend.agents.illustrator.model_description import ModelDescription
 from optichat.backend.agents.root.agent import create_root_agent
 from optichat.backend.agents.root.prompt import build_initial_summary_request
+from optichat.backend.agents.root.tools import ChatStructure
+from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import APP_NAME, USER_ID, ChatStore
 from optichat.backend.config.repl import use_chat
 from optichat.backend.config.solver import use_solver
@@ -70,14 +72,15 @@ class ReplyError(Exception):
         super().__init__(f"The message could not be answered: {reason}")
 
 
-def get_root_agent(profile: ProfileConfig) -> BaseAgent:
-    """The root agent of `profile`, built for each run.
+def get_root_agent(profile: ProfileConfig, structure: ChatStructure) -> BaseAgent:
+    """The root agent of `profile`, with the tools that read `structure`, built for
+    each run.
 
     Not cached: building it takes a fraction of a millisecond, and it reads the
     profile's connection (API key) then, so an edited connection applies to the
     next run.
     """
-    return create_root_agent(profile)
+    return create_root_agent(profile, structure)
 
 
 @contextmanager
@@ -140,10 +143,19 @@ async def _run_root_agent(
     for any reason but a normal end, max_tokens included, or returned nothing), or
     when it ends without visible text. An error the agent recovered from in a
     later event does not fail the run.
+
+    The agent's tools read the structure of the chat's base version.
     """
+    session = await store.get_session(chat_id)
+    if session is None:
+        return "the chat has no session"
+    structure = ChatStructure(
+        store.model_objects_dir(chat_id),
+        ChatState.from_state(session.state).base_version,
+    )
     runner = Runner(
         app_name=APP_NAME,
-        agent=get_root_agent(profile),
+        agent=get_root_agent(profile, structure),
         session_service=store.sessions,
     )
     content = types.Content(role="user", parts=[types.Part(text=text)])
