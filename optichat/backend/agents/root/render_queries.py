@@ -74,21 +74,7 @@ def render_error(error: QueryError) -> str:
 
 
 def _component_list(result: ComponentList) -> str:
-    solution = result.solution
-    value = (
-        f"{NO_VALUE} (no solution was found)"
-        if solution.objective_value is None
-        else _number(solution.objective_value)
-    )
     lines = [
-        "## Solution",
-        "",
-        f"- Solver status: {solution.status}",
-        f"- Infeasible: {_yes_no(solution.infeasible)}",
-        f"- Problem type: {solution.problem_type}",
-        f"- Objective: {_code(solution.objective_name)} ({solution.objective_sense}), "
-        f"value {value}",
-        "",
         "## Components",
         "",
         _paging(
@@ -266,7 +252,11 @@ def _objective(result: ObjectiveInfo) -> str:
         if result.value is None
         else _number(result.value)
     )
-    lines += [f"Value: {value}", f"Solver status: {result.status}"]
+    lines += [
+        f"Value: {value}",
+        f"Solver status: {result.status}",
+        f"Infeasible: {_yes_no(result.infeasible)}",
+    ]
     lines += _definition(
         result.expression,
         (),

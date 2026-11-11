@@ -65,8 +65,7 @@ def model_tools(
     async def list_components(
         kind: str = "", pattern: str = "", offset: int = 0
     ) -> ToolResult:
-        """Lists the model's components, without their values, and the status of
-        its solution and the objective value, as Markdown text.
+        """Lists the model's components, without their values, as Markdown text.
 
         Each component comes with its kind, the sets it is indexed by, its number
         of entries (size) and the start of its documentation. At most 50
@@ -95,7 +94,8 @@ def model_tools(
         """Reads one component of the model by its exact name, as Markdown text:
         its definition and its entries in a table (values of a parameter,
         solution values and bounds of a variable, members of a set; a constraint
-        has its definition only).
+        has its definition only). Reading the objective gives its value and the
+        status of the solution.
 
         At most 50 entries per call. The text says how many entries match the
         filter and which are shown; when the list is cut it gives the next

@@ -88,16 +88,6 @@ class _Page(_Result):
     another position), so the filter can be corrected; empty otherwise."""
 
 
-class SolutionSummary(_Result):
-    status: TerminationCondition
-    infeasible: bool
-    problem_type: Literal["LP", "MIP", "other"]
-    objective_name: str
-    objective_sense: Literal["minimize", "maximize"]
-    objective_value: float | None
-    """None if solving found no solution."""
-
-
 class ComponentSummary(_Result):
     name: str
     kind: ComponentKind
@@ -113,7 +103,6 @@ class ComponentSummary(_Result):
 
 class ComponentList(_Page):
     kind: Literal["component_list"] = "component_list"
-    solution: SolutionSummary
     components: tuple[ComponentSummary, ...]
 
 
@@ -238,6 +227,7 @@ class ObjectiveInfo(_Result):
     value: float | None
     """Its value in the solution; None if solving found no solution."""
     status: TerminationCondition
+    infeasible: bool
 
 
 ComponentValues = (
@@ -259,7 +249,7 @@ def list_components(
     offset: int = 0,
     limit: int = MAX_ENTRIES,
 ) -> ComponentList | QueryError:
-    """The solution and the model's components, without their values: those of
+    """The model's components, without their values: those of
     `kind` (every kind if None) whose name or documentation contains `pattern`
     (ignoring case; every
     name if None or empty), `limit` of them starting at `offset`."""
@@ -278,7 +268,6 @@ def list_components(
     ]
     page, paging = _paginate(matching, offset, limit)
     return ComponentList(
-        solution=_solution_summary(structure),
         components=tuple(page),
         **paging,
     )
@@ -338,6 +327,7 @@ def get_component(
                 expressions=component.expressions,
                 value=structure.solution.objective_value,
                 status=structure.solution.status,
+                infeasible=structure.solution.is_infeasible,
             )
     raise AssertionError(f"Unhandled component kind {component_kind}")
 
@@ -383,18 +373,6 @@ def _summary(kind: ComponentKind, component: _AnyComponent) -> ComponentSummary:
         index_sets=getattr(component, "index_sets", ()),
         size=size,
         doc=_short(component.doc),
-    )
-
-
-def _solution_summary(structure: ModelStructure) -> SolutionSummary:
-    solution = structure.solution
-    return SolutionSummary(
-        status=solution.status,
-        infeasible=solution.is_infeasible,
-        problem_type=structure.problem_type,
-        objective_name=structure.objective.name,
-        objective_sense=structure.objective.sense,
-        objective_value=solution.objective_value,
     )
 
 
