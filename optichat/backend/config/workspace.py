@@ -23,8 +23,8 @@ def workspace_root() -> Path:
 
 def model_objects_dir() -> Path:
     """Where the model versions of the current workspace are saved. Inside a chat's
-    runs (runs.chat_context) it must be ChatStore.model_objects_dir, so the legacy
-    tools find the versions the chat saved."""
+    runs it must be ChatStore.model_objects_dir, so the legacy tools find the
+    versions the chat saved."""
     return workspace_root() / "model_objects"
 
 

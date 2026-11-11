@@ -1,10 +1,9 @@
-"""Agent runs on a chat: the agents of each profile and the context they run in."""
+"""Agent runs on a chat: the agents of each profile and the lock they run under."""
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Generator
-from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from google.adk.agents import BaseAgent
 from google.adk.events import Event
@@ -17,19 +16,14 @@ from optichat.backend.agents.root.prompt import build_initial_summary_request
 from optichat.backend.agents.root.tools import ChatStructure
 from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import APP_NAME, USER_ID, ChatStore
-from optichat.backend.config.repl import use_chat
-from optichat.backend.config.solver import use_solver
-from optichat.backend.config.workspace import use_workspace
 from optichat.backend.initialization import InitializedModel
-from optichat.backend.tools.timing_tracker import use_tracker
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
 
 logger = logging.getLogger(__name__)
 
 # Runs of the same chat are serialized: they read and write the same session and
-# REPL. Runs of different chats may overlap: each has its own solver, workspace,
-# timing tracker and REPL (context variables), model files load in a child process
+# REPL. Runs of different chats may overlap: the root agent's tools read the chat's
+# structure through explicit parameters, model files load in a child process
 # (modeling/loading.py), and REPL runs capture their prints per run (config/repl.py).
 # The process-wide state left is append-only or thread-safe: GAMSPy's
 # Model._autogen_symbols is iterated over a copy (modeling/gamspy/language.py), Pyomo's
@@ -81,19 +75,6 @@ def get_root_agent(profile: ProfileConfig, structure: ChatStructure) -> BaseAgen
     next run.
     """
     return create_root_agent(profile, structure)
-
-
-@contextmanager
-def chat_context(chat_id: str, artifacts_dir: Path, solver: Solver) -> Generator[None]:
-    """The chat's workspace, solver, timing tracker and REPL, for initialization and
-    runs."""
-    with (
-        use_chat(chat_id),
-        use_workspace(artifacts_dir),
-        use_solver(solver),
-        use_tracker(),
-    ):
-        yield
 
 
 async def write_first_message(
