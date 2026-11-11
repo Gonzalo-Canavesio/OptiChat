@@ -12,7 +12,6 @@ GAMSPY_SOLVERS: dict[Solver, str] = {
     Solver.CPLEX: "cplex",
     Solver.CBC: "cbc",
     Solver.HIGHS: "highs",
-    Solver.SCIP: "scip",
 }
 
 OPTIMAL_STATUSES = {

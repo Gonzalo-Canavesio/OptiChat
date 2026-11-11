@@ -6,7 +6,6 @@ class Solver(StrEnum):
     HIGHS = "highs", "HiGHS"
     GUROBI = "gurobi", "Gurobi"
     CPLEX = "cplex", "CPLEX"
-    SCIP = "scip", "SCIP"
 
     _value_: str
     display_name: str

@@ -8,7 +8,6 @@ SOLVERS: dict[Solver, tuple[str, str]] = {
     Solver.GUROBI: ("gurobi", "TimeLimit"),
     Solver.CBC: ("cbc", "seconds"),
     Solver.HIGHS: ("appsi_highs", "time_limit"),
-    Solver.SCIP: ("scip", "limits/time"),
     Solver.CPLEX: ("cplex", "timelimit"),
 }
 

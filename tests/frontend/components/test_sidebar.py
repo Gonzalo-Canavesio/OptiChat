@@ -83,7 +83,6 @@ def test_every_solver_is_offered_by_its_name(backend):
         "HiGHS",
         "Gurobi",
         "CPLEX",
-        "SCIP",
     ]
 
 
