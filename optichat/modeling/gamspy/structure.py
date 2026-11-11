@@ -13,6 +13,7 @@ from gamspy._symbols.implicits.implicit_symbol import ImplicitSymbol
 from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 from optichat.modeling.structure import (
     Constraint,
+    ConstraintValue,
     Index,
     ModelSet,
     ModelStructure,
@@ -50,10 +51,19 @@ _RELATIONS: dict[str, _Sense | None] = {
 def model_structure(
     model: gp.Model, termination_condition: TerminationCondition
 ) -> ModelStructure:
-    """The structure of `model`, solved with `termination_condition`."""
+    """The structure of `model`, solved with `termination_condition`, with the
+    marginals of an LP with a solution as its duals and reduced costs: GAMS gives
+    them, for every solver, as the change of the objective per unit increase of
+    an equation's bound or a variable's level, the convention of
+    `ConstraintValue.dual`."""
     container = model.container
     autogen = set(model._autogen_symbols)
     solved = has_solution(termination_condition)
+    problem_type: Literal["LP", "MIP", "other"] = _PROBLEM_TYPES.get(
+        model.problem, "other"
+    )
+    # A MIP's marginals are NaN, or those of a final fixed LP for some solvers
+    has_duals = solved and problem_type == "LP"
     variables = [v for v in container.getVariables() if v.name not in autogen]
     parameters = [
         p for p in container.getParameters() if not p.name.startswith(HELPER_PREFIX)
@@ -69,14 +79,14 @@ def model_structure(
         sets=sets,
         aliases=aliases,
         parameters=tuple(_parameter(p) for p in parameters),
-        variables=tuple(_variable(v, solved) for v in variables),
-        constraints=tuple(_constraints(model, autogen, names)),
+        variables=tuple(_variable(v, solved, has_duals) for v in variables),
+        constraints=tuple(_constraints(model, autogen, names, solved, has_duals)),
         objective=_objective(model, names),
         solution=Solution(
             status=termination_condition,
             objective_value=_number(model.objective_value) if solved else None,
         ),
-        problem_type=_PROBLEM_TYPES.get(model.problem, "other"),
+        problem_type=problem_type,
         # An equation's definition is written over its sets, shared by every instance
         expression_form="symbolic",
         # GAMS stores no zeros, so an index not stored has the value 0
@@ -275,14 +285,21 @@ def _bound(value: float | None) -> float | None:
     return None if number is None or math.isinf(number) else number
 
 
-def _variable(symbol: gp.Variable, has_solution: bool) -> Variable:
+def _marginal(value: float | None, has_duals: bool) -> float | None:
+    """A marginal as a dual or reduced cost: None without duals or for NA, and
+    0.0 for -0.0 (GAMS's EPS, a zero marginal of a basic-degenerate instance)."""
+    number = _number(value) if has_duals else None
+    return number + 0.0 if number is not None and math.isfinite(number) else None
+
+
+def _variable(symbol: gp.Variable, has_solution: bool, has_duals: bool) -> Variable:
     records = _records(symbol)
     if symbol.dimension == 0 and not records:
         # A scalar without records (e.g. not solved) is at GAMS's default level, 0,
         # and has GAMS's default bounds for its type
         records = [((), (0.0, 0.0, symbol.lo.toValue(), symbol.up.toValue()))]
     values = []
-    for labels, (level, _marginal, lower, upper, *_) in records:
+    for labels, (level, marginal, lower, upper, *_) in records:
         lower, upper = _bound(lower), _bound(upper)
         values.append(
             VariableValue(
@@ -292,6 +309,7 @@ def _variable(symbol: gp.Variable, has_solution: bool) -> Variable:
                 upper=upper,
                 # GAMSPy keeps no .fx flag: fixing sets lower == upper
                 fixed=lower is not None and lower == upper,
+                reduced_cost=_marginal(marginal, has_duals),
             )
         )
     return Variable(
@@ -303,8 +321,29 @@ def _variable(symbol: gp.Variable, has_solution: bool) -> Variable:
     )
 
 
+def _constraint_values(
+    symbol: gp.Equation, has_solution: bool, has_duals: bool
+) -> tuple[ConstraintValue, ...]:
+    """Each generated instance of the equation: its level as the body, which
+    GAMS computes with every constant moved to the bounds."""
+    return tuple(
+        ConstraintValue(
+            index=labels,
+            body=_number(level) if has_solution else None,
+            lower=_bound(lower),
+            upper=_bound(upper),
+            dual=_marginal(marginal, has_duals),
+        )
+        for labels, (level, marginal, lower, upper, *_) in _records(symbol)
+    )
+
+
 def _constraints(
-    model: gp.Model, autogen: set[str], names: _Names
+    model: gp.Model,
+    autogen: set[str],
+    names: _Names,
+    has_solution: bool,
+    has_duals: bool,
 ) -> Iterable[Constraint]:
     for symbol in model.equations:
         if symbol.name in autogen:
@@ -313,7 +352,8 @@ def _constraints(
         # model, a $ condition that never holds), so the count is unknown. It is
         # kept, unlike Pyomo's skipped constraints, so an infeasible model keeps
         # its constraints.
-        size = len(_records(symbol)) or None
+        values = _constraint_values(symbol, has_solution, has_duals)
+        size = len(values) or None
         definition = symbol._definition
         if definition is None:  # gp.Model rejects an undefined equation
             raise ValueError(f"The equation '{symbol.name}' has no definition.")
@@ -328,6 +368,7 @@ def _constraints(
             sets=sets,
             parameters=parameters,
             variables=variables,
+            values=values,
         )
 
 

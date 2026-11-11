@@ -24,6 +24,7 @@ from pyomo.core.expr.visitor import (
 from optichat.modeling.structure import (
     Constraint,
     ConstraintSense,
+    ConstraintValue,
     ExpressionValue,
     Index,
     IndexedSet,
@@ -45,15 +46,26 @@ from optichat.modeling.termination import TerminationCondition, has_solution
 def model_structure(
     model: pyo.ConcreteModel, termination_condition: TerminationCondition
 ) -> ModelStructure:
-    """The structure of `model`, solved with `termination_condition`."""
+    """The structure of `model`, solved with `termination_condition`, with the
+    duals and reduced costs of its `dual` and `rc` suffixes (see `duals`) if it
+    is an LP with a solution."""
     solved = has_solution(termination_condition)
     objective = _objective_data(model)
+    problem_type = _problem_type(model, objective)
+    # The names of duals.DUAL and duals.REDUCED_COST, which imports this module
+    dual_suffix = model.component("dual")
+    has_duals = solved and problem_type == "LP" and isinstance(dual_suffix, pyo.Suffix)
+    rc_suffix = model.component("rc")
+    duals = dual_suffix if has_duals else None
+    reduced_costs = (
+        rc_suffix if has_duals and isinstance(rc_suffix, pyo.Suffix) else None
+    )
     return ModelStructure(
         sets=tuple(_sets(model)),
         indexed_sets=tuple(_indexed_sets(model)),
         parameters=tuple(_parameters(model)),
-        variables=tuple(_variables(model, solved)),
-        constraints=tuple(_constraints(model)),
+        variables=tuple(_variables(model, solved, reduced_costs)),
+        constraints=tuple(_constraints(model, solved, duals)),
         expressions=tuple(_expressions(model, solved)),
         objective=_objective(objective),
         solution=Solution(
@@ -62,12 +74,22 @@ def model_structure(
             if solved
             else None,
         ),
-        problem_type=_problem_type(model, objective),
+        problem_type=problem_type,
         # Pyomo keeps no generic form of an indexed component, only its instances
         expression_form="first_instance",
         # An index a sparse Param does not list has no value
         unlisted_parameter_value=None,
     )
+
+
+def is_lp(model: pyo.ConcreteModel) -> bool:
+    """Whether `model` is an LP (see `_problem_type`); False if it has not
+    exactly one active objective."""
+    try:
+        objective = _objective_data(model)
+    except ValueError:
+        return False
+    return _problem_type(model, objective) == "LP"
 
 
 def _is_linear(expression: NumericValue | float) -> bool:
@@ -160,6 +182,15 @@ def _bound(value: Any) -> float | None:
     """A finite bound as a float; None for no bound or an infinite one."""
     number = _number(value)
     return number if number is not None and math.isfinite(number) else None
+
+
+def _reported(suffix: pyo.Suffix | None, component: ComponentData) -> float | None:
+    """The finite value the solver reported in `suffix` for `component`; None if
+    there is no suffix or no such value. -0.0 becomes 0.0."""
+    if suffix is None:
+        return None
+    number = _number(suffix.get(component))
+    return number + 0.0 if number is not None and math.isfinite(number) else None
 
 
 def _doc(component: Component | None) -> str:
@@ -310,7 +341,9 @@ def _value_domains(instances: Iterable[VarData]) -> tuple[str, ...] | None:
     return tuple(names) or None
 
 
-def _variables(model: pyo.ConcreteModel, has_solution: bool) -> Iterable[Variable]:
+def _variables(
+    model: pyo.ConcreteModel, has_solution: bool, reduced_costs: pyo.Suffix | None
+) -> Iterable[Variable]:
     for var in model.component_objects(pyo.Var, active=True):
         instances = list(var.items())
         yield Variable(
@@ -325,6 +358,7 @@ def _variables(model: pyo.ConcreteModel, has_solution: bool) -> Iterable[Variabl
                     lower=_bound(data.lb),
                     upper=_bound(data.ub),
                     fixed=data.fixed,
+                    reduced_cost=_reported(reduced_costs, data),
                 )
                 for key, data in instances
             ),
@@ -401,9 +435,28 @@ def _senses(instances: Iterable[ConstraintData]) -> tuple[ConstraintSense, ...] 
     return tuple(senses)
 
 
-def _constraints(model: pyo.ConcreteModel) -> Iterable[Constraint]:
+def _constraint_value(
+    constraint: IndexedComponent,
+    key: Hashable,
+    data: ConstraintData,
+    has_solution: bool,
+    duals: pyo.Suffix | None,
+) -> ConstraintValue:
+    return ConstraintValue(
+        index=_index(constraint, key),
+        body=_number(pyo.value(data.body, exception=False)) if has_solution else None,
+        lower=_bound(data.lb),
+        upper=_bound(data.ub),
+        dual=_reported(duals, data),
+    )
+
+
+def _constraints(
+    model: pyo.ConcreteModel, has_solution: bool, duals: pyo.Suffix | None
+) -> Iterable[Constraint]:
     for constraint in model.component_objects(pyo.Constraint, active=True):
-        instances = [c for c in constraint.values() if c.active]
+        items = [(key, c) for key, c in constraint.items() if c.active]
+        instances = [c for _, c in items]
         if not instances:  # every instance skipped or deactivated
             continue
         parameters, variables, expressions = _used(c.expr for c in instances)
@@ -419,6 +472,10 @@ def _constraints(model: pyo.ConcreteModel) -> Iterable[Constraint]:
             variables=variables,
             expressions=expressions,
             rule_source=_rule_source(constraint),
+            values=tuple(
+                _constraint_value(constraint, key, data, has_solution, duals)
+                for key, data in items
+            ),
         )
 
 

@@ -2,7 +2,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from optichat.modeling.termination import TerminationCondition, is_infeasible
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    is_infeasible,
+)
 
 Label = str | int | float
 """One member of a set, or one position of an index."""
@@ -123,6 +127,13 @@ class VariableValue(_Frozen):
     fixed: bool = False
     """Whether it is fixed at this index (Pyomo's `fix`, GAMS's `.fx`), so the
     solver cannot change its value."""
+    reduced_cost: float | None = None
+    """How much the objective changes per unit increase of its value, from the
+    solver, in every language and solver alike; None unless
+    `ModelStructure.has_duals`, or when the solver reported none for this instance
+    (e.g. a variable no constraint or objective uses). Like a dual, it holds
+    only for small changes, and in a degenerate LP another solver may report
+    another one."""
 
 
 class Variable(_IndexedComponent):
@@ -141,6 +152,30 @@ class Variable(_IndexedComponent):
         cls, domains: tuple[str, ...] | None
     ) -> tuple[str, ...] | None:
         return _distinct(domains, "value domain")
+
+
+class ConstraintValue(_Frozen):
+    """One instance of a constraint at the solution."""
+
+    index: Index
+    body: float | None
+    """The value of its body (the side with the variables) at the solution; None
+    if the model has no solution. Each language moves constants between the body
+    and the bounds its own way (GAMS moves every constant to the bounds), so only
+    `body - lower` and `upper - body`, its slacks, mean the same in every
+    language."""
+    lower: float | None = None
+    """Its lower bound, written as the language normalizes it; None if it has
+    none (an infinite bound is none). Equal to `upper` for an equality."""
+    upper: float | None = None
+    """Its upper bound, as `lower`; None if it has none."""
+    dual: float | None = None
+    """How much the objective changes per unit increase of the bound that holds
+    it (the active one, for a range), from the solver, in every language and
+    solver alike: 0 when no bound holds it. None unless
+    `ModelStructure.has_duals`, or
+    when the solver reported none for this instance. It holds only for small
+    changes, and in a degenerate LP another solver may report another one."""
 
 
 class Constraint(_IndexedComponent):
@@ -182,6 +217,10 @@ class Constraint(_IndexedComponent):
     rule_source: str = ""
     """Source of the Pyomo rule that builds the constraint, when it can be obtained;
     empty otherwise (lambdas, ConstraintList, constraints built in a loop, GAMS)."""
+    values: tuple[ConstraintValue, ...] | None = None
+    """Its instances at the solution, one per instance in the modeling language's
+    order, so as many as `size`; () when `size` is None. None when they were not
+    recorded (a structure saved before they existed)."""
 
     @field_validator("senses")
     @classmethod
@@ -189,6 +228,15 @@ class Constraint(_IndexedComponent):
         cls, senses: tuple[ConstraintSense, ...] | None
     ) -> tuple[ConstraintSense, ...] | None:
         return _distinct(senses, "constraint sense")
+
+    @model_validator(mode="after")
+    def _one_value_per_instance(self) -> Self:
+        if self.values is not None and len(self.values) != (self.size or 0):
+            raise ValueError(
+                f"The constraint '{self.name}' has {len(self.values)} instance "
+                f"values for a size of {self.size}."
+            )
+        return self
 
 
 class Objective(_Component):
@@ -279,6 +327,19 @@ class ModelStructure(_Frozen):
     no zeros; None in Pyomo, where an index not listed has no value (a sparse
     Param without `default`; with a `default`, every index is listed). Each
     language's extraction must set it."""
+
+    @property
+    def has_duals(self) -> bool:
+        """Whether the constraint instances have their duals and the variable
+        instances their reduced costs: for an LP with a solution, since every
+        solver OptiChat offers gives them. False for a MIP, where duals do not
+        apply, and for a structure saved before they were recorded (constraint
+        `values` None)."""
+        return (
+            self.problem_type == "LP"
+            and has_solution(self.solution.status)
+            and all(c.values is not None for c in self.constraints)
+        )
 
     @model_validator(mode="after")
     def _check(self) -> Self:

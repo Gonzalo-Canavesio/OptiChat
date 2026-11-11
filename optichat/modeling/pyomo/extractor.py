@@ -78,7 +78,7 @@ def extract_model_constraint(model, termination_condition):
                 is_binding = "unknown"
 
             if hasattr(model, "dual"):
-                dual = model.dual[constraint[idx]]
+                dual = model.dual.get(constraint[idx], "unknown")
             else:
                 dual = "unknown"
             constraint_info[pe.name(constraint[idx])] = {
