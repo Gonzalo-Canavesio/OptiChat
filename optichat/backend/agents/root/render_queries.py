@@ -11,9 +11,12 @@ from optichat.modeling.queries import (
     ComponentSummary,
     ConstraintValues,
     ExpressionValues,
+    Headroom,
     IndexedSetValues,
     NoDualsReason,
     ObjectiveInfo,
+    ParameterEffects,
+    ParameterUse,
     ParameterValues,
     QueryError,
     SetValues,
@@ -64,6 +67,7 @@ QueryResult = (
     | ConstraintValues
     | ExpressionValues
     | ObjectiveInfo
+    | ParameterEffects
     | QueryError
 )
 
@@ -91,6 +95,8 @@ def render_query_result(result: QueryResult) -> str:
             text = _named_expression(result)
         case ObjectiveInfo():
             text = _objective(result)
+        case ParameterEffects():
+            text = _parameter_effects(result)
     return text + "\n"
 
 
@@ -376,6 +382,191 @@ def _objective(result: ObjectiveInfo) -> str:
         named_expressions=result.expressions,
     )
     return "\n".join(lines)
+
+
+def _parameter_effects(result: ParameterEffects) -> str:
+    entry = _instance_name(result.name, result.index)
+    details = [f"Current value: {_value(result.value)}"]
+    if result.index:
+        details.insert(0, f"Entry: {_index(result.index)}")
+    lines = _head("Parameter entry", entry, result.doc, result.index_sets, *details)
+    lines.append("")
+    if not result.mutable:
+        lines.append(
+            "It is an immutable parameter: it is replaced by its value when the "
+            "model is built, so it cannot change in the model, and rates, headroom "
+            "and its effect on the objective do not apply."
+        )
+        return "\n".join(lines)
+    if not result.rates_available:
+        lines.append(
+            "The model has no solution, so the rates of this entry, its headroom "
+            "and its effect on the objective are not available."
+        )
+        return "\n".join(lines)
+    not_computed = (
+        _notes(
+            [
+                f"The rates of {result.not_computed:,} constraint instances could "
+                "not be computed (an expression the differentiation does not "
+                "support), so this answer may miss them."
+            ]
+        )
+        if result.not_computed
+        else []
+    )
+    if not result.appears:
+        where = "no constraint" + (
+            " and not in the objective"
+            if result.objective_computed
+            else " (the objective's rates could not be computed)"
+        )
+        lines.append(
+            f"This entry appears in {where}: changing it alone does not change "
+            "the slack of any constraint, so there is no rate or headroom to "
+            "report. It may be used only in variable bounds or while building "
+            "the model."
+        )
+        return "\n".join(lines + not_computed)
+    lines.append(
+        "Every rate is per unit increase of this entry, at the current solution "
+        "with the variables kept at their solution values, with this meaning for "
+        "every modeling language and solver."
+    )
+    lines += ["", "### Effect on the objective", ""]
+    lines.append(f"- Exact rate of the objective: {_objective_rate(result)}")
+    lines.append(f"- Direct rate in the objective's expression: {_direct_rate(result)}")
+    lines += [
+        "",
+        "### Headroom",
+        "",
+        "How much this entry can rise or fall, alone, before the current solution "
+        "(the variables kept at their values) violates a constraint instance. It "
+        "checks the current solution without re-solving: the solution may stop "
+        "being optimal before that.",
+        "",
+        f"- Rise: {_headroom(result.rise, 'rise')}",
+        f"- Fall: {_headroom(result.fall, 'fall')}",
+    ]
+    if not result.headroom_linear:
+        lines.append(
+            "- Approximate: the entry appears nonlinearly in some instances "
+            "(linear: no below), so these limits hold only approximately, for small "
+            "changes."
+        )
+    lines += not_computed
+    lines += ["", "### Constraint instances where it appears", ""]
+    if not result.total:
+        lines.append("None: it appears only in the objective.")
+        return "\n".join(lines)
+    shown = len(result.uses)
+    lines.append(
+        _paging(result.total, result.offset, shown, result.next_offset, "instances")
+    )
+    lines.append(
+        "Sorted by the tightest limit (rise or fall) first. A slack rate is how "
+        "much that slack changes per unit increase of the entry; a limit is how "
+        "much the entry can move before that instance's slack reaches 0."
+    )
+    duals = result.no_duals_reason is None
+    if not result.uses:
+        return "\n".join(lines)
+    headers = (
+        "instance",
+        "lower slack",
+        "upper slack",
+        "lower slack rate",
+        "upper slack rate",
+        "linear",
+        "rise limit",
+        "fall limit",
+    ) + (("dual", "objective rate part") if duals else ())
+    lines += ["", _table(headers, [_use_row(use, duals) for use in result.uses])]
+    return "\n".join(lines)
+
+
+def _objective_rate(result: ParameterEffects) -> str:
+    if result.no_duals_reason is not None:
+        return f"not available. {NO_DUALS[result.no_duals_reason]}"
+    if not result.objective_computed:
+        return "not available: the objective's rates could not be computed."
+    if result.missing_duals:
+        return (
+            f"not available: the solver reported no dual for {result.missing_duals:,} "
+            "instances where the entry appears."
+        )
+    if result.objective_rate is None:
+        return "not available."
+    text = (
+        f"{_number(result.objective_rate)} per unit increase of this entry: its "
+        "direct rate plus, for each instance, its dual times how the entry moves "
+        "the bound that holds it. Like a dual, it holds only for small changes."
+    )
+    if result.not_computed:
+        text += " It may miss the instances whose rates could not be computed."
+    if not result.objective_rate_linear:
+        text += (
+            " Approximate: the entry appears nonlinearly, so it holds only for very "
+            "small changes."
+        )
+    return text
+
+
+def _direct_rate(result: ParameterEffects) -> str:
+    if not result.objective_computed:
+        return "unknown: the objective's rates could not be computed."
+    if result.objective_direct_rate is None:
+        return "none: the entry is not in the objective's expression."
+    text = (
+        f"{_number(result.objective_direct_rate)}, with the variables kept at their "
+        "values."
+    )
+    if not result.objective_direct_linear:
+        text += " The entry appears nonlinearly there."
+    return text
+
+
+def _headroom(headroom: Headroom | None, direction: str) -> str:
+    if headroom is None or headroom.limit is None:
+        return f"unlimited: no constraint instance limits a {direction}."
+    names = ", ".join(
+        _code(_instance_name(ref.constraint, ref.index)) for ref in headroom.limiting
+    )
+    more = len(headroom.limiting)
+    if headroom.limiting_total > more:
+        names += f" and {headroom.limiting_total - more:,} more"
+    if headroom.limit == 0:
+        return f"0: any {direction} violates {names}, already at its bound."
+    return f"up to {_number(headroom.limit)}, limited by {names}."
+
+
+def _use_row(use: ParameterUse, duals: bool) -> list[str]:
+    def side(number: float | None) -> str:
+        return "no bound" if number is None else _number(number)
+
+    def limit(number: float | None) -> str:
+        return "unlimited" if number is None else _number(number)
+
+    row = [
+        _instance_name(use.constraint, use.index),
+        side(use.lower_slack),
+        side(use.upper_slack),
+        side(use.lower_rate),
+        side(use.upper_rate),
+        _yes_no(use.linear),
+        limit(use.rise_limit),
+        limit(use.fall_limit),
+    ]
+    if duals:
+        row += [_optional_number(use.dual), _optional_number(use.objective_rate)]
+    return row
+
+
+def _instance_name(name: str, index: Index) -> str:
+    """`name[labels]`, or `name` for a scalar."""
+    if not index:
+        return name
+    return f"{name}[{', '.join(map(_label, index))}]"
 
 
 def _head(

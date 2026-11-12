@@ -60,7 +60,8 @@ class ChatStructure:
 def model_tools(
     structure: ChatStructure,
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
-    """The tools `list_components` and `get_component` over `structure`."""
+    """The tools `list_components`, `get_component` and `get_parameter_effects`
+    over `structure`."""
 
     async def list_components(
         kind: str = "", pattern: str = "", offset: int = 0
@@ -141,7 +142,51 @@ def model_tools(
             lambda model: _get_component(model, name, index, offset, sort_by, order),
         )
 
-    return [list_components, get_component]
+    async def get_parameter_effects(
+        name: str, index: list[str] | None = None, offset: int = 0
+    ) -> ToolResult:
+        """Reads how one entry of a parameter affects the current solution, as
+        Markdown text, from rates computed at the solution (the variables kept at
+        their solution values). It never re-solves the model.
+
+        It gives the entry's current value and:
+        - Exact rate of the objective: how much the objective changes per unit
+          increase of the entry, whether the entry is a right-hand side (a
+          demand, a capacity) or multiplies variables (a cost, a yield). It
+          combines the entry's direct rate in the objective with the duals of the
+          constraint instances where it appears. LP only, and like a dual it
+          holds only for small changes; for a MIP or a model without duals the
+          text says why it is not available.
+        - Headroom: how much the entry can rise and how much it can fall, alone,
+          before the current solution violates a constraint instance, with the
+          limiting instances; "unlimited" when no instance limits that
+          direction. LP and MIP. It checks the current solution only: the
+          solution may stop being optimal before that limit.
+        - The constraint instances where it appears (at most 50 per call, the
+          tightest limit first): their slacks now, how fast each slack changes
+          per unit increase of the entry, and how much the entry can rise or fall
+          before that instance's slack reaches 0.
+        The text says when a value is approximate (the entry appears
+        nonlinearly), when some instances could not be computed, when the entry
+        appears in no constraint or objective, when the parameter cannot change
+        (an immutable Pyomo parameter) and when the model has no solution. An
+        unknown name returns an error with similar names.
+
+        Args:
+            name: Exact name of the parameter, as `list_components` gives it.
+            index: The entry of an indexed parameter: one label per index set
+                (e.g. ["wheat", "calorie"]), no "*". Omit for a scalar
+                parameter.
+            offset: Position of the first constraint instance to list, 0 for the
+                first page.
+        """
+        return await _answer(
+            structure,
+            "get_parameter_effects",
+            lambda model: _get_parameter_effects(model, name, index, offset),
+        )
+
+    return [list_components, get_component, get_parameter_effects]
 
 
 async def _answer(
@@ -209,6 +254,34 @@ def _get_component(
         offset=page_offset,
         sort_by=_choice(sort_by) or None,  # type: ignore[arg-type]  # checked there
         order=_choice(order) or "ascending",  # type: ignore[arg-type]  # checked there
+    )
+
+
+def _get_parameter_effects(
+    model: ModelStructure, name: object, index: object, offset: object
+) -> queries.ParameterEffects | queries.QueryError:
+    if not isinstance(name, str) or not name.strip():
+        return queries.QueryError(
+            message=f"name must be a parameter's name, not {name!r}."
+        )
+    page_offset = _integer(offset)
+    if page_offset is None:
+        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
+    labels = _index_filter(index)
+    if isinstance(labels, queries.QueryError):
+        return labels
+    if labels is not None and any(label is None for label in labels):
+        return queries.QueryError(
+            message=(
+                "index names one entry: give one label at every position, "
+                f'without "*", not {index!r}.'
+            )
+        )
+    return queries.get_parameter_effects(
+        model,
+        name.strip(),
+        index=[label for label in labels or () if label is not None],
+        offset=page_offset,
     )
 
 
