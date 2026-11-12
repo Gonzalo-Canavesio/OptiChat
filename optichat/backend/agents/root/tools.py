@@ -89,13 +89,19 @@ def model_tools(
         )
 
     async def get_component(
-        name: str, index: list[str] | None = None, offset: int = 0
+        name: str,
+        index: list[str] | None = None,
+        offset: int = 0,
+        sort_by: str = "",
+        order: str = "",
     ) -> ToolResult:
         """Reads one component of the model by its exact name, as Markdown text:
         its definition and its entries in a table (values of a parameter,
-        solution values and bounds of a variable, members of a set; a constraint
-        has its definition only). Reading the objective gives its value and the
-        status of the solution.
+        solution values, bounds and reduced costs of a variable, members of a
+        set, instances of a constraint with their body, bounds, slack, whether
+        they are active and their dual). Reading the objective gives its value,
+        the status of the solution and whether it has duals and reduced costs;
+        when it has none, the text says why.
 
         At most 50 entries per call. The text says how many entries match the
         filter and which are shown; when the list is cut it gives the next
@@ -107,17 +113,32 @@ def model_tools(
         its labels says what value it has. An unknown name returns an error with
         similar names.
 
+        To get the smallest, largest, top or ranked entries, sort them with
+        `sort_by` instead of sorting the table yourself: every matching entry is
+        sorted before the page is cut, so the first page holds the first ones,
+        and the text says the order applied. Entries without that value come
+        last.
+
         Args:
             name: Exact name of the component, as `list_components` gives it.
             index: Only the entries at these indexes: one label per index set,
                 "*" for any label at that position (e.g. ["bread", "*"]). For a
                 set, one label per position of its members. Omit for every entry.
             offset: Position of the first entry to return, 0 for the first page.
+            sort_by: The column to sort the entries by: "value" for a
+                parameter, a variable or a named expression; also
+                "reduced_cost" for a variable; "body", "slack" or "dual" for a
+                constraint. Sets and the objective cannot be sorted. Empty to
+                keep the model's order.
+            order: "ascending" (smallest first, the default), "descending"
+                (largest first) or "largest_magnitude" (largest absolute value
+                first, whatever its sign). Only with `sort_by`; empty for
+                ascending.
         """
         return await _answer(
             structure,
             "get_component",
-            lambda model: _get_component(model, name, index, offset),
+            lambda model: _get_component(model, name, index, offset, sort_by, order),
         )
 
     return [list_components, get_component]
@@ -160,7 +181,12 @@ def _list_components(
 
 
 def _get_component(
-    model: ModelStructure, name: object, index: object, offset: object
+    model: ModelStructure,
+    name: object,
+    index: object,
+    offset: object,
+    sort_by: object = "",
+    order: object = "",
 ) -> queries.ComponentValues | queries.QueryError:
     if not isinstance(name, str) or not name.strip():
         return queries.QueryError(
@@ -172,9 +198,24 @@ def _get_component(
     index_filter = _index_filter(index)
     if isinstance(index_filter, queries.QueryError):
         return index_filter
+    if not isinstance(sort_by, str | None):
+        return queries.QueryError(message=f"sort_by must be a text, not {sort_by!r}.")
+    if not isinstance(order, str | None):
+        return queries.QueryError(message=f"order must be a text, not {order!r}.")
     return queries.get_component(
-        model, name.strip(), index=index_filter, offset=page_offset
+        model,
+        name.strip(),
+        index=index_filter,
+        offset=page_offset,
+        sort_by=_choice(sort_by) or None,  # type: ignore[arg-type]  # checked there
+        order=_choice(order) or "ascending",  # type: ignore[arg-type]  # checked there
     )
+
+
+def _choice(text: str | None) -> str:
+    """A choice an LLM wrote, as the query names it ("Reduced cost" is
+    "reduced_cost"); empty for none."""
+    return "_".join((text or "").replace("-", " ").casefold().split())
 
 
 def _index_filter(

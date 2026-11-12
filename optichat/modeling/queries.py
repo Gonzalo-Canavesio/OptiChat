@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from optichat.modeling.structure import (
     Constraint,
+    ConstraintValue,
     ExpressionForm,
     ExpressionValue,
     Index,
@@ -24,7 +25,7 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.termination import TerminationCondition, has_solution
 
 MAX_ENTRIES = 50
 """Most entries (components, values, members) one query returns."""
@@ -46,8 +47,31 @@ ComponentKind = Literal[
 ]
 COMPONENT_KINDS: tuple[ComponentKind, ...] = get_args(ComponentKind)
 
+NoDualsReason = Literal["mip", "not_lp", "no_solution"]
+"""Why a structure shows no duals or reduced costs: a MIP, where they do not
+apply; a model that is neither an LP nor a MIP; or a model without a solution."""
+
+ACTIVE_TOLERANCE = 1e-6
+"""Largest slack, relative to the size of the bound (at least 1), at which a
+constraint instance still counts as active (holding at one of its bounds)."""
+
 IndexFilter = Sequence[Label | None]
 """One label per index position, None for any label at that position."""
+
+SortKey = Literal["value", "reduced_cost", "body", "slack", "dual"]
+"""A numeric column of a component's entries that they can be sorted by."""
+SORT_KEYS: dict[ComponentKind, tuple[SortKey, ...]] = {
+    "parameter": ("value",),
+    "variable": ("value", "reduced_cost"),
+    "expression": ("value",),
+    "constraint": ("body", "slack", "dual"),
+}
+"""The columns each kind of component can be sorted by; the other kinds cannot be
+sorted."""
+
+SortOrder = Literal["ascending", "descending", "largest_magnitude"]
+"""Smallest first, largest first, or largest absolute value first."""
+SORT_ORDERS: tuple[SortOrder, ...] = get_args(SortOrder)
 
 _AnyComponent = (
     ModelSet
@@ -74,6 +98,16 @@ class QueryError(_Result):
     """Names of components close to an unknown name, the closest first."""
 
 
+class SortApplied(_Result):
+    """How the matching entries were sorted, before paging."""
+
+    by: SortKey
+    order: SortOrder
+    without_value: int
+    """Matching entries without that value (none, not a number, or not shown),
+    placed last in their original order."""
+
+
 class _Page(_Result):
     total: int
     """Entries matching the query, in all its pages."""
@@ -86,6 +120,9 @@ class _Page(_Result):
     hint: str = ""
     """When an index filter matched nothing, where its labels do appear (e.g. at
     another position), so the filter can be corrected; empty otherwise."""
+    sort: SortApplied | None = None
+    """How the matching entries were sorted; None if they keep the structure's
+    order."""
 
 
 class ComponentSummary(_Result):
@@ -173,12 +210,53 @@ class VariableValues(_Page):
     index_sets: tuple[str, ...]
     value_domains: tuple[str, ...] | None
     values: tuple[VariableValue, ...]
+    """Its values; their reduced costs are None when the result shows none."""
     summary: ValueSummary
     """Over the solution values."""
+    reduced_costs: ValueSummary | None
+    """Over the reduced costs of every matching value; None when the result shows
+    no reduced costs."""
+    no_duals_reason: NoDualsReason | None
+    """Why the values show no reduced costs; None when they show them."""
 
 
-class ConstraintInfo(_Result):
-    """A constraint's definition; the structure stores no values for it."""
+class ConstraintInstance(_Result):
+    """One instance of a constraint at the solution."""
+
+    index: Index
+    body: float | None
+    """The value of its body (the side with the variables); None without a
+    solution. Only the slack means the same in every modeling language."""
+    lower: float | None
+    """Its lower bound, as the language normalizes it; None if it has none."""
+    upper: float | None
+    """Its upper bound, as `lower`; None if it has none."""
+    slack: float | None
+    """How far the body is from its nearest bound: the smaller of `body - lower`
+    and `upper - body` (negative if a bound is violated); None without a
+    solution or without bounds."""
+    active: bool
+    """Whether the body is at one of its bounds (the slack is within
+    `ACTIVE_TOLERANCE`)."""
+    dual: float | None
+    """How much the objective changes per unit increase of the bound that holds
+    it; None when the result shows no duals (see `ConstraintValues.duals`)."""
+
+
+class ConstraintSummary(_Result):
+    """Numbers over every instance matching the query, not only the page
+    returned."""
+
+    active: int
+    """Instances at one of their bounds."""
+    nonzero_duals: int
+    """Instances with a nonzero dual; 0 when the result shows no duals."""
+    minimum_dual: float | None
+    maximum_dual: float | None
+
+
+class ConstraintValues(_Page):
+    """A constraint's definition and its instances at the solution."""
 
     kind: Literal["constraint"] = "constraint"
     name: str
@@ -195,6 +273,12 @@ class ConstraintInfo(_Result):
     variables: tuple[str, ...]
     expressions: tuple[str, ...]
     rule_source: str
+    instances: tuple[ConstraintInstance, ...]
+    summary: ConstraintSummary
+    duals: bool
+    """Whether the instances show their duals: an LP with a solution."""
+    no_duals_reason: NoDualsReason | None
+    """Why the instances show no duals; None when they show them."""
 
 
 class ExpressionValues(_Page):
@@ -228,6 +312,11 @@ class ObjectiveInfo(_Result):
     """Its value in the solution; None if solving found no solution."""
     status: TerminationCondition
     infeasible: bool
+    has_duals: bool
+    """Whether the solution has the duals of the constraints and the reduced costs
+    of the variables (the structure's `has_duals`)."""
+    no_duals_reason: NoDualsReason | None
+    """Why it has none; None when it has them."""
 
 
 ComponentValues = (
@@ -236,7 +325,7 @@ ComponentValues = (
     | AliasInfo
     | ParameterValues
     | VariableValues
-    | ConstraintInfo
+    | ConstraintValues
     | ExpressionValues
     | ObjectiveInfo
 )
@@ -279,19 +368,40 @@ def get_component(
     index: IndexFilter | None = None,
     offset: int = 0,
     limit: int = MAX_ENTRIES,
+    sort_by: SortKey | None = None,
+    order: SortOrder = "ascending",
 ) -> ComponentValues | QueryError:
     """The component named exactly `name`, with its entries at the indexes matching
     `index` (all of them if None), `limit` of them starting at `offset`. For a set,
-    `index` filters its members, one label per position of a member."""
+    `index` filters its members, one label per position of a member.
+
+    With `sort_by` (one of the component's `SORT_KEYS`), the matching entries are
+    sorted by that column in `order` before paging; entries without that value go
+    last, in their original order. The summaries do not depend on the order."""
     if error := _check_page(offset, limit):
         return error
-    found = {component.name: (k, component) for k, component in _components(structure)}
+    if order not in SORT_ORDERS:
+        return QueryError(
+            message=f"Unknown order '{order}'. Orders: {', '.join(SORT_ORDERS)}."
+        )
+    if sort_by is None and order != "ascending":
+        return QueryError(
+            message=f"The order '{order}' needs a column to sort by (sort_by)."
+        )
+    found: dict[str, tuple[ComponentKind, _AnyComponent]] = {
+        component.name: (k, component) for k, component in _components(structure)
+    }
     if name not in found:
         return QueryError(
             message=f"No component is named '{name}'.",
             similar_names=_similar(name, list(found)),
         )
     component_kind, component = found[name]
+    sort = None
+    if sort_by is not None:
+        sort = _sort(component_kind, name, sort_by, order)
+        if isinstance(sort, QueryError):
+            return sort
     match component:
         case ModelSet():
             return _set_values(component, index, offset, limit)
@@ -300,22 +410,9 @@ def get_component(
         case SetAlias():
             return AliasInfo(name=name, doc=component.doc, alias_of=component.alias_of)
         case Parameter() | Variable() | NamedExpression():
-            return _indexed_entries(structure, component, index, offset, limit)
+            return _indexed_entries(structure, component, index, offset, limit, sort)
         case Constraint():
-            return ConstraintInfo(
-                name=name,
-                doc=component.doc,
-                index_sets=component.index_sets,
-                expression=_cut(component.expression),
-                expression_form=structure.expression_form,
-                size=component.size,
-                senses=component.senses,
-                sets=component.sets,
-                parameters=component.parameters,
-                variables=component.variables,
-                expressions=component.expressions,
-                rule_source=_cut(component.rule_source),
-            )
+            return _constraint_values(structure, component, index, offset, limit, sort)
         case Objective():
             return ObjectiveInfo(
                 name=name,
@@ -328,8 +425,72 @@ def get_component(
                 value=structure.solution.objective_value,
                 status=structure.solution.status,
                 infeasible=structure.solution.is_infeasible,
+                has_duals=structure.has_duals,
+                no_duals_reason=no_duals_reason(structure),
             )
     raise AssertionError(f"Unhandled component kind {component_kind}")
+
+
+@dataclass(frozen=True)
+class _Sort:
+    by: SortKey
+    order: SortOrder
+
+
+def _sort(
+    kind: ComponentKind, name: str, sort_by: SortKey, order: SortOrder
+) -> _Sort | QueryError:
+    """The sort asked for, or why the component cannot be sorted that way."""
+    keys = SORT_KEYS.get(kind)
+    noun = kind.replace("_", " ")
+    if keys is None:
+        sortable = ", ".join(
+            "named expressions" if k == "expression" else f"{k}s" for k in SORT_KEYS
+        )
+        return QueryError(
+            message=(
+                f"'{name}' is {'an' if noun[0] in 'aeiou' else 'a'} {noun}: its "
+                "entries cannot be sorted. Only the "
+                f"entries of {sortable} can be sorted; omit sort_by."
+            )
+        )
+    if sort_by not in keys:
+        return QueryError(
+            message=(
+                f"The {noun} '{name}' cannot be sorted by '{sort_by}'. Sort it by: "
+                f"{', '.join(keys)}."
+            )
+        )
+    return _Sort(sort_by, order)
+
+
+def _sorted[T](
+    entries: list[T], sort: _Sort, *, hidden: bool = False
+) -> tuple[list[T], SortApplied]:
+    """`entries` sorted by `sort` (stably), those without a numeric value last in
+    their original order; with `hidden`, no entry shows the value (e.g. reduced
+    costs of a structure without them), so none has it."""
+    with_value: list[tuple[float, T]] = []
+    without: list[T] = []
+    for entry in entries:
+        number = None if hidden else _numeric(getattr(entry, sort.by))
+        if number is None:
+            without.append(entry)
+        else:
+            with_value.append((number, entry))
+    if sort.order == "largest_magnitude":
+        with_value.sort(key=lambda pair: abs(pair[0]), reverse=True)
+    else:
+        with_value.sort(key=lambda pair: pair[0], reverse=sort.order == "descending")
+    applied = SortApplied(by=sort.by, order=sort.order, without_value=len(without))
+    return [entry for _, entry in with_value] + without, applied
+
+
+def _numeric(value: object) -> float | None:
+    """`value` as a number to sort by; None if it is not a number (or is NaN)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return None if math.isnan(value) else float(value)
 
 
 def _components(
@@ -423,15 +584,21 @@ def _find[T: _Indexed](
     limit: int,
     *,
     unlisted: bool = False,
+    sort: _Sort | None = None,
+    hidden: bool = False,
 ) -> _Found[T] | QueryError:
-    """The entries matching `index` and the page of them from `offset`. When the
-    filter matches nothing, the hint says where its labels appear; with
-    `unlisted`, a valid index that is not stored is reported instead (see
-    `_unlisted_index`)."""
+    """The entries matching `index`, sorted by `sort` (see `_sorted`, with
+    `hidden`) if given, and the page of them from `offset`. When the filter
+    matches nothing, the hint says where its labels appear; with `unlisted`, a
+    valid index that is not stored is reported instead (see `_unlisted_index`)."""
     selected = _select(entries, lambda entry: entry.index, index, index_sets)
     if isinstance(selected, QueryError):
         return selected
+    applied = None
+    if sort is not None:
+        selected, applied = _sorted(selected, sort, hidden=hidden)
     page, paging = _paginate(selected, offset, limit)
+    paging["sort"] = applied
     unlisted_index = None
     if index is not None and entries and not selected:
         if unlisted:
@@ -449,6 +616,7 @@ def _indexed_entries(
     index: IndexFilter | None,
     offset: int,
     limit: int,
+    sort: _Sort | None = None,
 ) -> ComponentValues | QueryError:
     # Each case finds its own entries, so they keep their exact type
     common = {
@@ -464,7 +632,9 @@ def _indexed_entries(
                 return found
             return IndexedSetValues(members=tuple(found.page), **common, **found.paging)
         case Parameter():
-            found = _find(component.values, sets, index, offset, limit, unlisted=True)
+            found = _find(
+                component.values, sets, index, offset, limit, unlisted=True, sort=sort
+            )
             if isinstance(found, QueryError):
                 return found
             return ParameterValues(
@@ -477,18 +647,39 @@ def _indexed_entries(
                 **found.paging,
             )
         case Variable():
-            found = _find(component.values, sets, index, offset, limit)
+            reason = no_duals_reason(structure)
+            found = _find(
+                component.values,
+                sets,
+                index,
+                offset,
+                limit,
+                sort=sort,
+                hidden=reason is not None
+                and sort is not None
+                and sort.by == "reduced_cost",
+            )
             if isinstance(found, QueryError):
                 return found
+            values = tuple(
+                entry
+                if reason is None
+                else entry.model_copy(update={"reduced_cost": None})
+                for entry in found.page
+            )
             return VariableValues(
                 value_domains=component.value_domains,
-                values=tuple(found.page),
+                values=values,
                 summary=_value_summary(entry.value for entry in found.selected),
+                reduced_costs=None
+                if reason is not None
+                else _value_summary(entry.reduced_cost for entry in found.selected),
+                no_duals_reason=reason,
                 **common,
                 **found.paging,
             )
         case NamedExpression():
-            found = _find(component.values, sets, index, offset, limit)
+            found = _find(component.values, sets, index, offset, limit, sort=sort)
             if isinstance(found, QueryError):
                 return found
             return ExpressionValues(
@@ -504,6 +695,91 @@ def _indexed_entries(
                 **common,
                 **found.paging,
             )
+
+
+def no_duals_reason(structure: ModelStructure) -> NoDualsReason | None:
+    """Why `structure` has no duals and reduced costs; None if it has them."""
+    if structure.problem_type == "MIP":
+        return "mip"
+    if structure.problem_type != "LP":
+        return "not_lp"
+    if not has_solution(structure.solution.status):
+        return "no_solution"
+    return None
+
+
+def _constraint_values(
+    structure: ModelStructure,
+    component: Constraint,
+    index: IndexFilter | None,
+    offset: int,
+    limit: int,
+    sort: _Sort | None = None,
+) -> ConstraintValues | QueryError:
+    reason = no_duals_reason(structure)
+    found = _find(component.values, component.index_sets, index, offset, limit)
+    if isinstance(found, QueryError):
+        return found
+    selected = [_instance(v, reason is None) for v in found.selected]
+    paging = found.paging
+    if sort is not None:
+        # Sorted as instances, so a dual not shown counts as no value
+        selected, paging["sort"] = _sorted(selected, sort)
+    page = selected[offset : offset + limit]
+    duals = [i.dual for i in selected if i.dual is not None and not math.isnan(i.dual)]
+    return ConstraintValues(
+        name=component.name,
+        doc=component.doc,
+        index_sets=component.index_sets,
+        expression=_cut(component.expression),
+        expression_form=structure.expression_form,
+        size=component.size,
+        senses=component.senses,
+        sets=component.sets,
+        parameters=component.parameters,
+        variables=component.variables,
+        expressions=component.expressions,
+        rule_source=_cut(component.rule_source),
+        instances=tuple(page),
+        summary=ConstraintSummary(
+            active=sum(1 for i in selected if i.active),
+            nonzero_duals=sum(1 for d in duals if d != 0),
+            minimum_dual=min(duals, default=None),
+            maximum_dual=max(duals, default=None),
+        ),
+        duals=reason is None,
+        no_duals_reason=reason,
+        **paging,
+    )
+
+
+def _instance(value: ConstraintValue, with_dual: bool) -> ConstraintInstance:
+    """`value` with its slack and whether it is active; its dual only
+    `with_dual`."""
+    slack = None
+    if value.body is not None:
+        slacks = [
+            gap
+            for gap in (
+                None if value.lower is None else value.body - value.lower,
+                None if value.upper is None else value.upper - value.body,
+            )
+            if gap is not None
+        ]
+        slack = min(slacks, default=None)
+    active = False
+    if slack is not None:
+        bounds = [abs(b) for b in (value.lower, value.upper) if b is not None]
+        active = abs(slack) <= ACTIVE_TOLERANCE * max(1.0, *bounds)
+    return ConstraintInstance(
+        index=value.index,
+        body=value.body,
+        lower=value.lower,
+        upper=value.upper,
+        slack=slack,
+        active=active,
+        dual=value.dual if with_dual else None,
+    )
 
 
 def _select[T](

@@ -217,10 +217,9 @@ class Constraint(_IndexedComponent):
     rule_source: str = ""
     """Source of the Pyomo rule that builds the constraint, when it can be obtained;
     empty otherwise (lambdas, ConstraintList, constraints built in a loop, GAMS)."""
-    values: tuple[ConstraintValue, ...] | None = None
+    values: tuple[ConstraintValue, ...]
     """Its instances at the solution, one per instance in the modeling language's
-    order, so as many as `size`; () when `size` is None. None when they were not
-    recorded (a structure saved before they existed)."""
+    order, so as many as `size`; () when `size` is None."""
 
     @field_validator("senses")
     @classmethod
@@ -231,7 +230,7 @@ class Constraint(_IndexedComponent):
 
     @model_validator(mode="after")
     def _one_value_per_instance(self) -> Self:
-        if self.values is not None and len(self.values) != (self.size or 0):
+        if len(self.values) != (self.size or 0):
             raise ValueError(
                 f"The constraint '{self.name}' has {len(self.values)} instance "
                 f"values for a size of {self.size}."
@@ -333,13 +332,8 @@ class ModelStructure(_Frozen):
         """Whether the constraint instances have their duals and the variable
         instances their reduced costs: for an LP with a solution, since every
         solver OptiChat offers gives them. False for a MIP, where duals do not
-        apply, and for a structure saved before they were recorded (constraint
-        `values` None)."""
-        return (
-            self.problem_type == "LP"
-            and has_solution(self.solution.status)
-            and all(c.values is not None for c in self.constraints)
-        )
+        apply."""
+        return self.problem_type == "LP" and has_solution(self.solution.status)
 
     @model_validator(mode="after")
     def _check(self) -> Self:

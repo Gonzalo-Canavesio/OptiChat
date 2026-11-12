@@ -9,13 +9,17 @@ from optichat.modeling.queries import (
     AliasInfo,
     ComponentList,
     ComponentSummary,
-    ConstraintInfo,
+    ConstraintValues,
     ExpressionValues,
     IndexedSetValues,
+    NoDualsReason,
     ObjectiveInfo,
     ParameterValues,
     QueryError,
     SetValues,
+    SortApplied,
+    SortKey,
+    SortOrder,
     ValueSummary,
     VariableValues,
 )
@@ -25,6 +29,31 @@ NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a
 model without a solution)."""
 
+NO_DUALS: dict[NoDualsReason, str] = {
+    "mip": (
+        "The model is a MIP (it has integer or binary variables): duals and reduced "
+        "costs do not apply to it, so sensitivity is not available."
+    ),
+    "not_lp": (
+        "The model is not an LP: duals and reduced costs are not available for it."
+    ),
+    "no_solution": ("The model has no solution, so it has no duals or reduced costs."),
+}
+"""Why a result shows no duals or reduced costs, for each reason."""
+
+SORT_COLUMNS: dict[SortKey, str] = {
+    "value": "value",
+    "reduced_cost": "reduced cost",
+    "body": "body",
+    "slack": "slack",
+    "dual": "dual",
+}
+SORT_ORDERS: dict[SortOrder, str] = {
+    "ascending": "ascending (smallest first)",
+    "descending": "descending (largest first)",
+    "largest_magnitude": "largest absolute value first",
+}
+
 QueryResult = (
     ComponentList
     | SetValues
@@ -32,7 +61,7 @@ QueryResult = (
     | AliasInfo
     | ParameterValues
     | VariableValues
-    | ConstraintInfo
+    | ConstraintValues
     | ExpressionValues
     | ObjectiveInfo
     | QueryError
@@ -56,7 +85,7 @@ def render_query_result(result: QueryResult) -> str:
             text = _parameter(result)
         case VariableValues():
             text = _variable(result)
-        case ConstraintInfo():
+        case ConstraintValues():
             text = _constraint(result)
         case ExpressionValues():
             text = _named_expression(result)
@@ -180,26 +209,53 @@ def _variable(result: VariableValues) -> str:
     lines = _head("Variable", result.name, result.doc, result.index_sets)
     if result.value_domains:
         lines.append(f"Domain: {', '.join(result.value_domains)}")
+    shows_costs = result.reduced_costs is not None
+    if shows_costs:
+        lines.append(
+            "Reduced costs: shown. A reduced cost is how much the objective changes "
+            "per unit increase of the variable's value, with this meaning for every "
+            "modeling language and solver."
+        )
+    elif result.no_duals_reason is not None:
+        lines.append(f"Reduced costs: none. {NO_DUALS[result.no_duals_reason]}")
+    more = []
+    if result.reduced_costs is not None and result.total:
+        more.append(_reduced_cost_summary(result.reduced_costs, result.total))
     lines += _entries(
         result,
         result.values,
         result.index_sets,
         lambda entry: entry.index,
-        ("value", "lower", "upper", "fixed"),
-        lambda entry: [
-            _optional_number(entry.value),
-            "-inf" if entry.lower is None else _number(entry.lower),
-            "+inf" if entry.upper is None else _number(entry.upper),
-            _yes_no(entry.fixed),
-        ],
+        ("value", "lower", "upper", "fixed")
+        + (("reduced cost",) if shows_costs else ()),
+        lambda entry: (
+            [
+                _optional_number(entry.value),
+                "-inf" if entry.lower is None else _number(entry.lower),
+                "+inf" if entry.upper is None else _number(entry.upper),
+                _yes_no(entry.fixed),
+            ]
+            + ([_optional_number(entry.reduced_cost)] if shows_costs else [])
+        ),
         "values",
         result.summary,
         "solution values",
+        more,
     )
     return "\n".join(lines)
 
 
-def _constraint(result: ConstraintInfo) -> str:
+def _reduced_cost_summary(summary: ValueSummary, total: int) -> str:
+    text = (
+        f"Summary of the reduced costs of all {total:,} matching entries: "
+        f"{summary.nonzero:,} nonzero, {summary.without_value:,} without value"
+    )
+    if summary.minimum is not None and summary.maximum is not None:
+        text += f"; min {_number(summary.minimum)}, max {_number(summary.maximum)}"
+    return text + "."
+
+
+def _constraint(result: ConstraintValues) -> str:
     lines = _head("Constraint", result.name, result.doc, result.index_sets)
     lines.append(f"Instances: {_size(result.size)}")
     senses = ", ".join(result.senses) if result.senses else "unknown"
@@ -214,8 +270,56 @@ def _constraint(result: ConstraintInfo) -> str:
         named_expressions=result.expressions,
     )
     lines += _rule(result.rule_source)
-    lines += ["", "No values are stored for constraints, only their definition."]
+    lines.append("")
+    if result.no_duals_reason is None:
+        lines.append(
+            "Duals: shown. A dual is how much the objective changes per unit "
+            "increase of the bound that holds the instance, with this meaning for "
+            "every modeling language and solver."
+        )
+    else:
+        lines.append(f"Duals: none. {NO_DUALS[result.no_duals_reason]}")
+    lines.append(
+        "Slack: how far the body is from its nearest bound (negative if a bound "
+        "is violated); an instance is active when its slack is zero."
+    )
+    more = []
+    if result.total:
+        more.append(_constraint_summary(result, result.total))
+    lines += _entries(
+        result,
+        result.instances,
+        result.index_sets,
+        lambda entry: entry.index,
+        ("body", "lower", "upper", "slack", "active")
+        + (("dual",) if result.duals else ()),
+        lambda entry: (
+            [
+                _optional_number(entry.body),
+                "-inf" if entry.lower is None else _number(entry.lower),
+                "+inf" if entry.upper is None else _number(entry.upper),
+                _optional_number(entry.slack),
+                _yes_no(entry.active),
+            ]
+            + ([_optional_number(entry.dual)] if result.duals else [])
+        ),
+        "instances",
+        more_summaries=more,
+    )
     return "\n".join(lines)
+
+
+def _constraint_summary(result: ConstraintValues, total: int) -> str:
+    summary = result.summary
+    text = f"Summary of all {total:,} matching instances: {summary.active:,} active"
+    if result.duals:
+        text += f", {summary.nonzero_duals:,} with a nonzero dual"
+        if summary.minimum_dual is not None and summary.maximum_dual is not None:
+            text += (
+                f"; min dual {_number(summary.minimum_dual)}, "
+                f"max dual {_number(summary.maximum_dual)}"
+            )
+    return text + "."
 
 
 def _named_expression(result: ExpressionValues) -> str:
@@ -256,6 +360,12 @@ def _objective(result: ObjectiveInfo) -> str:
         f"Value: {value}",
         f"Solver status: {result.status}",
         f"Infeasible: {_yes_no(result.infeasible)}",
+        "Duals and reduced costs: "
+        + (
+            "yes"
+            if result.no_duals_reason is None
+            else f"no. {NO_DUALS[result.no_duals_reason]}"
+        ),
     ]
     lines += _definition(
         result.expression,
@@ -297,6 +407,7 @@ def _entries[T](
     | IndexedSetValues
     | ParameterValues
     | VariableValues
+    | ConstraintValues
     | ExpressionValues,
     entries: Sequence[T],
     index_sets: tuple[str, ...],
@@ -306,12 +417,16 @@ def _entries[T](
     noun: str,
     summary: ValueSummary | None = None,
     summary_of: str = "values",
+    more_summaries: Sequence[str] = (),
 ) -> list[str]:
-    """The paging facts, the summary, the hint and the table of a page's
-    entries; a scalar's single entry as lines instead of a table."""
+    """The paging facts, the summary and `more_summaries`, the hint and the table
+    of a page's entries; a scalar's single entry as lines instead of a table."""
     lines = ["", _paging(page.total, page.offset, len(entries), page.next_offset, noun)]
+    if page.sort is not None:
+        lines.append(_sorting(page.sort, noun))
     if summary is not None and page.total:
         lines.append(_summary(summary, page.total, summary_of))
+    lines += more_summaries
     if page.hint:
         lines.append(f"Hint: {page.hint}")
     if not entries:
@@ -358,6 +473,18 @@ def _paging(
     if next_offset is not None:
         return f"{text}; the list is cut, next page: offset={next_offset}."
     return f"{text}; this is the last page."
+
+
+def _sorting(sort: SortApplied, noun: str) -> str:
+    """The order applied to every matching entry before paging."""
+    column = SORT_COLUMNS[sort.by]
+    text = f"Sorted by {column}, {SORT_ORDERS[sort.order]}, over all matching {noun}."
+    if sort.without_value:
+        text += (
+            f" {sort.without_value:,} without a {column} come last, in the model's "
+            "order."
+        )
+    return text
 
 
 def _summary(summary: ValueSummary, total: int, of: str) -> str:
