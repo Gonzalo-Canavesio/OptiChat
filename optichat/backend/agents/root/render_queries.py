@@ -415,17 +415,12 @@ def _parameter_effects(result: ParameterEffects) -> str:
         if result.not_computed
         else []
     )
-    if not result.appears:
-        where = "no constraint" + (
-            " and not in the objective"
-            if result.objective_computed
-            else " (the objective's rates could not be computed)"
-        )
+    if not result.appears and not result.used_by and not result.in_objective:
         lines.append(
-            f"This entry appears in {where}: changing it alone does not change "
-            "the slack of any constraint, so there is no rate or headroom to "
-            "report. It may be used only in variable bounds or while building "
-            "the model."
+            "This entry appears in no constraint and not in the objective (only in "
+            "variable bounds or while building the model): changing it alone does "
+            "not change the slack of any constraint, so there is no rate or "
+            "headroom to report."
         )
         return "\n".join(lines + not_computed)
     lines.append(
@@ -433,9 +428,16 @@ def _parameter_effects(result: ParameterEffects) -> str:
         "with the variables kept at their solution values, with this meaning for "
         "every modeling language and solver."
     )
+    if not result.appears:
+        lines += ["", _zero_rate(result)]
     lines += ["", "### Effect on the objective", ""]
     lines.append(f"- Exact rate of the objective: {_objective_rate(result)}")
-    lines.append(f"- Direct rate in the objective's expression: {_direct_rate(result)}")
+    if result.objective_rate is not None:
+        # Only beside the exact rate: alone (a MIP, no duals) it could read as
+        # the objective's sensitivity.
+        lines.append(
+            f"- Direct rate in the objective's expression: {_direct_rate(result)}"
+        )
     lines += [
         "",
         "### Headroom",
@@ -455,6 +457,8 @@ def _parameter_effects(result: ParameterEffects) -> str:
             "changes."
         )
     lines += not_computed
+    if not result.appears:
+        return "\n".join(lines)
     lines += ["", "### Constraint instances where it appears", ""]
     if not result.total:
         lines.append("None: it appears only in the objective.")
@@ -497,6 +501,11 @@ def _objective_rate(result: ParameterEffects) -> str:
         )
     if result.objective_rate is None:
         return "not available."
+    if not result.appears:
+        return (
+            f"{_number(result.objective_rate)} per unit increase of this entry. "
+            "Like a dual, it holds only for small changes."
+        )
     text = (
         f"{_number(result.objective_rate)} per unit increase of this entry: its "
         "direct rate plus, for each instance, its dual times how the entry moves "
@@ -512,10 +521,38 @@ def _objective_rate(result: ParameterEffects) -> str:
     return text
 
 
-def _direct_rate(result: ParameterEffects) -> str:
+def _zero_rate(result: ParameterEffects) -> str:
+    """Why an entry of a parameter the model uses has no rate: it is 0."""
+    places = []
+    if result.used_by:
+        names = ", ".join(_code(name) for name in result.used_by)
+        places.append(f"the constraints that use the parameter ({names})")
+    if result.in_objective and result.objective_computed:
+        places.append("the objective")
+    moves = "no slack" + (" and not the objective" if result.objective_computed else "")
+    text = (
+        f"Its rate is 0 at the current solution in {' and '.join(places)}: "
+        f"changing this entry alone moves {moves} (e.g. it multiplies variables "
+        "that are 0 in the solution)."
+        if places
+        else ""
+    )
     if not result.objective_computed:
-        return "unknown: the objective's rates could not be computed."
+        text += " The objective's rates could not be computed."
+    text = text.strip()
+    if result.value == 0:
+        text += (
+            " While it is 0, the model may leave out a term it multiplies (a "
+            "condition on the parameter); such a term could appear if it becomes "
+            "nonzero, which these rates cannot predict."
+        )
+    return text
+
+
+def _direct_rate(result: ParameterEffects) -> str:
     if result.objective_direct_rate is None:
+        if result.in_objective:
+            return "0 at the current solution."
         return "none: the entry is not in the objective's expression."
     text = (
         f"{_number(result.objective_direct_rate)}, with the variables kept at their "

@@ -434,8 +434,16 @@ class ParameterEffects(_Page):
     """Why the objective's exact rate is not given; None when the model has
     duals."""
     appears: bool
-    """Whether the entry appears in some constraint instance or in the
-    objective (as far as rates were computed)."""
+    """Whether the entry has a stored (nonzero) rate in some constraint instance
+    or in the objective (as far as rates were computed)."""
+    used_by: tuple[str, ...] = ()
+    """Names of the constraints whose expression uses the parameter
+    (`Constraint.parameters`), in the model's order. Only nonzero rates are
+    stored, so an entry of a parameter used here without a stored rate has a
+    rate of 0 at the current solution."""
+    in_objective: bool = False
+    """Whether the objective's expression uses the parameter
+    (`Objective.parameters`)."""
 
 
 def list_components(
@@ -576,6 +584,8 @@ def get_parameter_effects(
         "index": entry_index,
         "value": value,
         "mutable": parameter.mutable,
+        "used_by": tuple(c.name for c in structure.constraints if name in c.parameters),
+        "in_objective": name in structure.objective.parameters,
     }
     rates_available = parameter.mutable and has_solution(structure.solution.status)
     if not rates_available:
