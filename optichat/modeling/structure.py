@@ -154,6 +154,41 @@ class Variable(_IndexedComponent):
         return _distinct(domains, "value domain")
 
 
+class ParameterRate(_Frozen):
+    """How fast a quantity changes per unit increase of one parameter entry, at the
+    solution, with the variables kept at their solution values."""
+
+    parameter: str
+    """Name of the parameter (a mutable one in Pyomo)."""
+    index: Index
+    """The parameter's entry; () for a scalar parameter."""
+    rate: float
+    linear: bool = True
+    """Whether the quantity is linear in this entry, so the rate holds for any
+    change of it; False when the entry appears nonlinearly (e.g. squared, or in a
+    division), so the rate holds only for small changes."""
+
+
+class SlackRate(_Frozen):
+    """How fast the slacks of a constraint instance change per unit increase of one
+    parameter entry, at the solution, with the variables kept at their solution
+    values. Slacks, not the body or the bounds, because each language moves
+    constants between them its own way (see `ConstraintValue.body`)."""
+
+    parameter: str
+    """Name of the parameter (a mutable one in Pyomo)."""
+    index: Index
+    """The parameter's entry; () for a scalar parameter."""
+    lower: float | None
+    """Rate of the lower slack, `body - lower`; None if the instance has no lower
+    bound."""
+    upper: float | None
+    """Rate of the upper slack, `upper - body`; None if the instance has no upper
+    bound."""
+    linear: bool = True
+    """As `ParameterRate.linear`."""
+
+
 class ConstraintValue(_Frozen):
     """One instance of a constraint at the solution."""
 
@@ -176,6 +211,12 @@ class ConstraintValue(_Frozen):
     `ModelStructure.has_duals`, or
     when the solver reported none for this instance. It holds only for small
     changes, and in a degenerate LP another solver may report another one."""
+    rates: tuple[SlackRate, ...] | None = None
+    """How its slacks change with each parameter entry it depends on, one per
+    entry with a nonzero rate, in no particular order; () if it depends on none.
+    None if they were not computed: the model has no solution, or the instance
+    has an expression the differentiation does not support (e.g. a Pyomo
+    Expr_if)."""
 
 
 class Constraint(_IndexedComponent):
@@ -249,6 +290,12 @@ class Objective(_Component):
     variables: tuple[str, ...] = ()
     expressions: tuple[str, ...] = ()
     """Names of the named expressions it uses, as in `Constraint.expressions`."""
+    rates: tuple[ParameterRate, ...] | None = None
+    """How its value changes with each parameter entry it depends on, one per entry
+    with a nonzero rate, in no particular order; () if it depends on none. None
+    if they were not computed, as in `ConstraintValue.rates`. A GAMS model that
+    optimizes a variable defined by an equation depends on no parameter here:
+    the equation's `rates` hold them."""
 
 
 class ExpressionValue(_Frozen):

@@ -11,6 +11,7 @@ from pyomo.core.base.constraint import ConstraintData
 from pyomo.core.base.expression import ExpressionData
 from pyomo.core.base.indexed_component import IndexedComponent
 from pyomo.core.base.objective import ObjectiveData
+from pyomo.core.base.param import ParamData
 from pyomo.core.base.set import SetProduct
 from pyomo.core.base.var import VarData
 from pyomo.core.expr.base import ExpressionBase
@@ -21,6 +22,7 @@ from pyomo.core.expr.visitor import (
     identify_variables,
 )
 
+from optichat.modeling.pyomo.rates import objective_rates, slack_rates
 from optichat.modeling.structure import (
     Constraint,
     ConstraintSense,
@@ -67,7 +69,7 @@ def model_structure(
         variables=tuple(_variables(model, solved, reduced_costs)),
         constraints=tuple(_constraints(model, solved, duals)),
         expressions=tuple(_expressions(model, solved)),
-        objective=_objective(objective),
+        objective=_objective(objective, solved),
         solution=Solution(
             status=termination_condition,
             objective_value=_number(pyo.value(objective, exception=False))
@@ -172,6 +174,15 @@ def _member(member: Any) -> Index:
     if isinstance(member, tuple):
         return tuple(_label(x) for x in member)
     return (_label(member),)
+
+
+def _param_entry(param: ParamData) -> tuple[str, Index]:
+    """The name of the component of `param` (`Parameter.name`) and its index
+    (`ParameterValue.index`)."""
+    component = param.parent_component()
+    if component is None:  # never for a parameter in a built model
+        return param.name, ()
+    return component.name, _index(component, param.index())
 
 
 def _number(value: Any) -> float | None:
@@ -448,6 +459,8 @@ def _constraint_value(
         lower=_bound(data.lb),
         upper=_bound(data.ub),
         dual=_reported(duals, data),
+        # with the variables at their solution values
+        rates=slack_rates(data, _param_entry) if has_solution else None,
     )
 
 
@@ -525,7 +538,9 @@ def _objective_data(model: pyo.ConcreteModel) -> ObjectiveData:
     return objectives[0]
 
 
-def _objective(objective: ObjectiveData) -> Objective:
+def _objective(objective: ObjectiveData, has_solution: bool) -> Objective:
+    """`objective`, with its rates (with the variables at their solution values)
+    if the model has a solution."""
     expression = _expression(objective)
     parameters, variables, expressions = _used((expression,))
     return Objective(
@@ -536,4 +551,5 @@ def _objective(objective: ObjectiveData) -> Objective:
         parameters=parameters,
         variables=variables,
         expressions=expressions,
+        rates=objective_rates(expression, _param_entry) if has_solution else None,
     )
