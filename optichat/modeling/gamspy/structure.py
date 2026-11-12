@@ -1,7 +1,7 @@
 import math
 from collections.abc import Iterable, Iterator
 from numbers import Number
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import gamspy as gp
 from gamspy._algebra.condition import Condition
@@ -26,6 +26,9 @@ from optichat.modeling.structure import (
     VariableValue,
 )
 from optichat.modeling.termination import TerminationCondition, has_solution
+
+if TYPE_CHECKING:
+    from optichat.modeling.gamspy.rates import ModelRates
 
 _SENSES: dict[str, Literal["minimize", "maximize"]] = {
     "MIN": "minimize",
@@ -55,7 +58,11 @@ def model_structure(
     marginals of an LP with a solution as its duals and reduced costs: GAMS gives
     them, for every solver, as the change of the objective per unit increase of
     an equation's bound or a variable's level, the convention of
-    `ConstraintValue.dual`."""
+    `ConstraintValue.dual`. With a solution of an LP or a MIP, also the rates of
+    its equation instances and objective (see optichat.modeling.gamspy.rates)."""
+    # rates.py builds on this module's helpers
+    from optichat.modeling.gamspy.rates import model_rates
+
     container = model.container
     autogen = set(model._autogen_symbols)
     solved = has_solution(termination_condition)
@@ -75,13 +82,20 @@ def model_structure(
         variables={v.name for v in variables},
         sets={s.name for s in (*sets, *aliases)},
     )
+    rates = (
+        model_rates(model, names.parameters)
+        if solved and problem_type != "other"
+        else None
+    )
     return ModelStructure(
         sets=sets,
         aliases=aliases,
         parameters=tuple(_parameter(p) for p in parameters),
         variables=tuple(_variable(v, solved, has_duals) for v in variables),
-        constraints=tuple(_constraints(model, autogen, names, solved, has_duals)),
-        objective=_objective(model, names),
+        constraints=tuple(
+            _constraints(model, autogen, names, solved, has_duals, rates)
+        ),
+        objective=_objective(model, names, rates),
         solution=Solution(
             status=termination_condition,
             objective_value=_number(model.objective_value) if solved else None,
@@ -322,7 +336,10 @@ def _variable(symbol: gp.Variable, has_solution: bool, has_duals: bool) -> Varia
 
 
 def _constraint_values(
-    symbol: gp.Equation, has_solution: bool, has_duals: bool
+    symbol: gp.Equation,
+    has_solution: bool,
+    has_duals: bool,
+    rates: "ModelRates | None",
 ) -> tuple[ConstraintValue, ...]:
     """Each generated instance of the equation: its level as the body, which
     GAMS computes with every constant moved to the bounds."""
@@ -333,6 +350,7 @@ def _constraint_values(
             lower=_bound(lower),
             upper=_bound(upper),
             dual=_marginal(marginal, has_duals),
+            rates=None if rates is None else rates.of(symbol.name, labels),
         )
         for labels, (level, marginal, lower, upper, *_) in _records(symbol)
     )
@@ -344,6 +362,7 @@ def _constraints(
     names: _Names,
     has_solution: bool,
     has_duals: bool,
+    rates: "ModelRates | None",
 ) -> Iterable[Constraint]:
     for symbol in model.equations:
         if symbol.name in autogen:
@@ -352,7 +371,7 @@ def _constraints(
         # model, a $ condition that never holds), so the count is unknown. It is
         # kept, unlike Pyomo's skipped constraints, so an infeasible model keeps
         # its constraints.
-        values = _constraint_values(symbol, has_solution, has_duals)
+        values = _constraint_values(symbol, has_solution, has_duals, rates)
         size = len(values) or None
         definition = symbol._definition
         if definition is None:  # gp.Model rejects an undefined equation
@@ -372,7 +391,7 @@ def _constraints(
         )
 
 
-def _objective(model: gp.Model, names: _Names) -> Objective:
+def _objective(model: gp.Model, names: _Names, rates: "ModelRates | None") -> Objective:
     objective = model._objective
     if objective is None or model.sense.name not in _SENSES:
         raise ValueError(
@@ -394,4 +413,5 @@ def _objective(model: gp.Model, names: _Names) -> Objective:
         expression=expression,
         parameters=parameters,
         variables=variables,
+        rates=None if rates is None else rates.objective,
     )
