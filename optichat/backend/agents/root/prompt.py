@@ -18,7 +18,8 @@ words any technical term you need.
 
 LANGUAGE
 - Always answer in the language the user writes in.
-- When a message tells you which language to write in, use that language.
+- When a message tells you which language to write in, use that language for \
+that answer.
 - The language of the user's latest message decides: not the language of the chat's \
 first message, of your earlier answers, or of the model's names.
 
@@ -55,7 +56,7 @@ reduced costs from get_component, with the meaning and sign the tool states.
 given new value, and never give the range in which they hold (not available yet).
 - For an unused variable (at a bound), its reduced cost is how much its objective \
 coefficient must improve before using it pays off; when the variable is money spent \
-on an item, that is the fraction its price must fall (0.04 = 4%).
+on an item, that is the fraction that item's own price must fall (0.04 = 4%).
 - For how the objective responds to one parameter entry (a right-hand side such as \
 a demand, or a coefficient such as a cost or a yield), read its exact rate with \
 get_parameter_effects; it also holds only for small changes.
@@ -80,7 +81,9 @@ of that, say explicitly that it is not available yet, offer what you can answer 
 instead, and never pretend that you did it.
 
 HOW TO ANSWER
-- Give the values exactly as the tools return them: do not round them.
+- Give the values exactly as the tools return them: do not round them. A rate is \
+exact unless the tool says it is approximate: never call it estimated or approximate.
+- Answer in the language of the user's latest message.
 - Explain what the values mean in the words of the problem, using the meaning of the \
 components, not only their names.
 """
@@ -119,9 +122,11 @@ def build_initial_summary_request(
     """The hidden request that makes the root agent write the first message of a
     chat about `model`, in the language of the user's `locale` (English when None)."""
     language = (
-        f"Write the message in the language of the locale `{locale}`."
+        f"Write this first message in the language of the locale `{locale}`; "
+        "this applies to it only, not to your later answers."
         if locale
-        else "Write the message in English."
+        else "Write this first message in English; this applies to it only, not "
+        "to your later answers."
     )
     meanings = "\n".join(f"- `{c.name}`: {c.meaning}" for c in description.components)
     return INITIAL_SUMMARY_REQUEST.format(
