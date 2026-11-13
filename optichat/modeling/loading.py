@@ -4,6 +4,7 @@ import os
 import sys
 import traceback
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from multiprocessing.connection import Connection
 from pathlib import Path
@@ -16,12 +17,18 @@ from optichat.modeling.diagnosis import (
     diagnose,
     failed_diagnosis,
 )
-from optichat.modeling.persistence import save, save_diagnosis, save_structure
+from optichat.modeling.persistence import (
+    save,
+    save_diagnosis,
+    save_structure,
+    save_version_info,
+)
 from optichat.modeling.registry import find_model
 from optichat.modeling.solvers import Solver
 from optichat.modeling.solving import SolvedModel, solve
 from optichat.modeling.structure import ModelStructure
 from optichat.modeling.termination import is_infeasible
+from optichat.modeling.versions import VersionInfo
 
 LOAD_TIMEOUT_SECONDS: float = 120
 """How long loading, solving and saving one model file may take."""
@@ -86,10 +93,10 @@ def load_model_file(
     solver: Solver,
     directory: Path,
 ) -> LoadedModel:
-    """Load the model file in a child process, solve it with `solver`, save it and
-    its structure (and, if it is infeasible, its diagnosis) in
-    <directory>/<base_version(model_path)>/ and return what is known about it
-    (see LoadedModel).
+    """Load the model file in a child process, solve it with `solver`, save it, its
+    structure, its diagnosis if it is infeasible, and its version.json (the base
+    version, without parent) in <directory>/<base_version(model_path)>/ and return
+    what is known about it (see LoadedModel).
 
     Raises ModelFileError if the file fails, does not finish within
     _LOAD_WAIT_SECONDS or its process dies. A failed diagnosis is not a failure
@@ -157,7 +164,8 @@ def _load_model_file_in_process(
 ) -> LoadedModel:
     """What load_model_file does, in this process: run the model file, solve it,
     save it and its structure in <directory>/<base_version(model_path)>/, diagnose
-    and save the diagnosis if it is infeasible, and return what is known about it.
+    and save the diagnosis if it is infeasible, save its version.json last (so the
+    version is listed only once complete), and return what is known about it.
     Changes the process (see _run_model_file), so only the loading child calls
     it."""
     _, model = _run_model_file(model_path)
@@ -171,6 +179,16 @@ def _load_model_file_in_process(
     if is_infeasible(solved.termination_condition):
         diagnosis = _diagnose(solved, solver)
         save_diagnosis(directory, version, diagnosis)
+    save_version_info(
+        directory,
+        VersionInfo(
+            name=version,
+            parent=None,
+            created_at=datetime.now(UTC),
+            status=structure.solution.status,
+            objective_value=structure.solution.objective_value,
+        ),
+    )
     return LoadedModel(
         modeling_language=solved.language.name,
         info=info,
