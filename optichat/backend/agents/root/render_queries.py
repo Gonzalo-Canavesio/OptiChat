@@ -5,8 +5,10 @@ from optichat.backend.agents.illustrator.render import (
     IMMUTABLE_NOTE,
     parameter_note,
 )
+from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.queries import (
     ACTIVE_TOLERANCE,
+    MAX_ENTRIES,
     AliasInfo,
     ChangeApplied,
     ComponentList,
@@ -32,6 +34,7 @@ from optichat.modeling.queries import (
     ViolatedInstance,
 )
 from optichat.modeling.structure import ExpressionForm, Index, Label
+from optichat.modeling.termination import TerminationCondition, is_infeasible
 
 NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a
@@ -794,6 +797,130 @@ def _entry_list(entries: Sequence[EntryRef], total: int) -> str:
     if total > len(entries):
         text += f" and {total - len(entries):,} more"
     return text
+
+
+def render_diagnosis(
+    version: str,
+    status: TerminationCondition,
+    diagnosis: Diagnosis | None,
+    offset: int,
+) -> str:
+    """Why the model version `version`, whose solve ended with `status`, is
+    infeasible, as Markdown: the `diagnosis` saved when it was loaded (None if none
+    was saved), with at most MAX_ENTRIES violations and IIS members from
+    `offset`."""
+    title = f"## Infeasibility diagnosis of the model version {_code(version)}"
+    if not is_infeasible(status):
+        return (
+            f"{title}\n\nThe model version is not infeasible (solver result: "
+            f"{status}), so it has no infeasibility diagnosis.\n"
+        )
+    if diagnosis is None:
+        return (
+            f"{title}\n\nThe solver found the model infeasible (solver result: "
+            f"{status}), but no infeasibility diagnosis was saved for this version, "
+            "so why it is infeasible is not known.\n"
+        )
+    lines = [title, "", _DIAGNOSIS_STATUS[diagnosis.status]]
+    if diagnosis.status == "failed":
+        lines[-1] += f" Reason: {diagnosis.message.strip()}"
+    elif diagnosis.message.strip():
+        lines += ["", f"Note: {diagnosis.message.strip()}"]
+    if diagnosis.violations:
+        lines += [
+            "",
+            "### Violations",
+            "",
+            _VIOLATIONS_REDUCED if diagnosis.reduced else _VIOLATIONS_NOT_REDUCED,
+            *_diagnosis_page(diagnosis.violations, offset, _violation, "violations"),
+        ]
+    if diagnosis.minimum_total_violation is not None:
+        lines += [
+            "",
+            "Minimum total violation (the smallest possible sum of the amounts by "
+            "which constraints must be violated for the model to become feasible, "
+            "over all constraints; a reduced set minimizes how many constraints "
+            "are violated instead, so its amounts can add up to more): "
+            f"{_number(diagnosis.minimum_total_violation)}",
+        ]
+    if diagnosis.iis is None:
+        lines += ["", _NO_IIS]
+    elif diagnosis.iis:
+        count = len(diagnosis.iis)
+        lines += [
+            "",
+            f"### Irreducible infeasible subsystem (IIS, {count:,} "
+            f"{'member' if count == 1 else 'members'})",
+            "",
+            "Together these constraints and variable bounds cannot all hold, and "
+            "removing any one of them leaves the others satisfiable.",
+            *_diagnosis_page(diagnosis.iis, offset, _iis_member, "members"),
+        ]
+    return "\n".join(lines) + "\n"
+
+
+_DIAGNOSIS_STATUS = {
+    "relaxable": (
+        "The model is infeasible: no solution satisfies all its constraints. "
+        "Violating the constraints listed below by the amounts shown makes it "
+        "feasible."
+    ),
+    "bounds_conflict": (
+        "The model is infeasible, and it stays infeasible even when every "
+        "constraint may be violated: the conflict is in the variables themselves "
+        "(their bounds, domains or integrality)."
+    ),
+    "failed": (
+        "The model is infeasible: no solution satisfies all its constraints. The "
+        "diagnosis of which constraints cause it did not finish."
+    ),
+}
+_VIOLATIONS_REDUCED = (
+    "These violations are a reduced set: violating only these constraints, by "
+    "these amounts, is enough for the model to become feasible."
+)
+_VIOLATIONS_NOT_REDUCED = (
+    "The time ran out before this set could be reduced: these are the violations "
+    "of the least total violation found, and some of them may not be needed for "
+    "the model to become feasible."
+)
+_NO_IIS = (
+    "No irreducible infeasible subsystem (IIS) was computed: it is computed only "
+    "when the chat's solver is Gurobi, and only when it finishes within the "
+    "diagnosis's time limit."
+)
+_SIDES = {
+    "lower": "falls short of its lower bound by",
+    "upper": "exceeds its upper bound by",
+}
+_IIS_KINDS = {
+    "constraint": "constraint",
+    "variable_lower_bound": "lower bound of the variable",
+    "variable_upper_bound": "upper bound of the variable",
+}
+
+
+def _diagnosis_page[T](
+    entries: Sequence[T], offset: int, render: Callable[[T], str], noun: str
+) -> list[str]:
+    """The paging facts, then at most MAX_ENTRIES `entries` from `offset` as list
+    items."""
+    page = entries[offset : offset + MAX_ENTRIES]
+    next_offset = offset + MAX_ENTRIES if offset + MAX_ENTRIES < len(entries) else None
+    lines = ["", _paging(len(entries), offset, len(page), next_offset, noun)]
+    if page:
+        lines += ["", *(f"- {render(entry)}" for entry in page)]
+    return lines
+
+
+def _violation(violation: Violation) -> str:
+    instance = _code(_instance_name(violation.constraint, violation.index or ()))
+    return f"{instance} {_SIDES[violation.side]} {_number(violation.amount)}"
+
+
+def _iis_member(member: IisMember) -> str:
+    instance = _code(_instance_name(member.component, member.index or ()))
+    return f"{_IIS_KINDS[member.kind]} {instance}"
 
 
 def _instance_name(name: str, index: Index) -> str:

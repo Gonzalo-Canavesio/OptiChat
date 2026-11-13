@@ -9,8 +9,9 @@ from optichat.llm.models import ProfileConfig
 def create_root_agent(profile: ProfileConfig, structure: ChatStructure) -> Agent:
     """The root agent of `profile`: the assistant the user talks to.
 
-    Its tools, `list_components`, `get_component`, `get_parameter_effects` and
-    `check_scenarios`, read `structure`, the structure of the chat's model. It
+    Its tools, `list_components`, `get_component`, `get_parameter_effects`,
+    `check_scenarios` and `get_infeasibility_diagnosis`, read `structure`, the
+    structure of the chat's model and its infeasibility diagnosis. It
     has no sub-agents or callbacks, and writes nothing to the session state: it
     answers from what its messages tell it about the model and what its tools
     read.

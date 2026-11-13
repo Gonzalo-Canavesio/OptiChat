@@ -1,7 +1,6 @@
 from collections.abc import Callable, Sequence
 
 from optichat.backend.initialization import InitializedModel, UploadedFile
-from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.structure import (
     Constraint,
     ExpressionForm,
@@ -88,110 +87,6 @@ def parameter_note(unlisted_value: float | None) -> str:
         "The values counted are the indexes the model stores; any other index has "
         f"the value {_number(unlisted_value)} (it is not stored)."
     )
-
-
-def render_diagnosis(diagnosis: Diagnosis) -> str:
-    """The "Infeasibility diagnosis" Markdown section of the illustrator's request:
-    why the model is infeasible, as `diagnosis` found it."""
-    lines = ["## Infeasibility diagnosis", "", _DIAGNOSIS_STATUS[diagnosis.status]]
-    if diagnosis.status == "failed":
-        lines[-1] += f" Reason: {diagnosis.message.strip()}"
-    elif diagnosis.message.strip():
-        lines += ["", f"Note: {diagnosis.message.strip()}"]
-    if diagnosis.violations:
-        count = len(diagnosis.violations)
-        lines += [
-            "",
-            _VIOLATIONS_REDUCED if diagnosis.reduced else _VIOLATIONS_NOT_REDUCED,
-            "",
-            f"Violations ({count:,}):",
-            "",
-            *_items(diagnosis.violations, _violation, "violations"),
-        ]
-    if diagnosis.minimum_total_violation is not None:
-        lines += [
-            "",
-            "Minimum total violation (the smallest possible sum of the amounts by "
-            "which constraints must be violated for the model to become feasible, "
-            "over all constraints; a reduced set minimizes how many constraints "
-            "are violated instead, so its amounts can add up to more): "
-            f"{_number(diagnosis.minimum_total_violation)}",
-        ]
-    if diagnosis.iis is None:
-        lines += ["", "No irreducible infeasible subsystem (IIS) was computed."]
-    elif diagnosis.iis:
-        count = len(diagnosis.iis)
-        lines += [
-            "",
-            f"Irreducible infeasible subsystem (IIS, {count:,} "
-            f"{_plural(count, 'member', 'members')}): together these constraints "
-            "and variable bounds cannot all hold, and removing any one of them "
-            "leaves the others satisfiable.",
-            "",
-            *_items(diagnosis.iis, _iis_member, "members"),
-        ]
-    return "\n".join(lines) + "\n"
-
-
-_DIAGNOSIS_STATUS = {
-    "relaxable": (
-        "The model is infeasible: no solution satisfies all its constraints. "
-        "Violating the constraints listed below by the amounts shown makes it "
-        "feasible."
-    ),
-    "bounds_conflict": (
-        "The model is infeasible, and it stays infeasible even when every "
-        "constraint may be violated: the conflict is in the variables themselves "
-        "(their bounds, domains or integrality)."
-    ),
-    "failed": (
-        "The model is infeasible: no solution satisfies all its constraints. The "
-        "diagnosis of which constraints cause it did not finish."
-    ),
-}
-_VIOLATIONS_REDUCED = (
-    "These violations are a reduced set: violating only these constraints, by "
-    "these amounts, is enough for the model to become feasible."
-)
-_VIOLATIONS_NOT_REDUCED = (
-    "The time ran out before this set could be reduced: these are the violations "
-    "of the least total violation found, and some of them may not be needed for "
-    "the model to become feasible."
-)
-_SIDES = {
-    "lower": "falls short of its lower bound by",
-    "upper": "exceeds its upper bound by",
-}
-_IIS_KINDS = {
-    "constraint": "constraint",
-    "variable_lower_bound": "lower bound of the variable",
-    "variable_upper_bound": "upper bound of the variable",
-}
-
-
-def _violation(violation: Violation) -> str:
-    instance = _instance(violation.constraint, violation.index)
-    return f"{instance} {_SIDES[violation.side]} {_number(violation.amount)}"
-
-
-def _iis_member(member: IisMember) -> str:
-    return f"{_IIS_KINDS[member.kind]} {_instance(member.component, member.index)}"
-
-
-def _instance(name: str, index: Index | None) -> str:
-    """A component instance as `name[index]`, or `name` if it is scalar."""
-    if not index:
-        return _code(name)
-    return _code(f"{name}[{', '.join(map(_label, index))}]")
-
-
-def _items[T](entries: Sequence[T], render: Callable[[T], str], noun: str) -> list[str]:
-    """The first MAX_ITEMS entries as list items, then how many more there are."""
-    lines = [f"- {render(entry)}" for entry in entries[:MAX_ITEMS]]
-    hidden = len(entries) - MAX_ITEMS
-    if hidden > 0:
-        lines.append(f"- ... {hidden:,} more {noun} not shown")
-    return lines
 
 
 def _overview(model: InitializedModel) -> str:

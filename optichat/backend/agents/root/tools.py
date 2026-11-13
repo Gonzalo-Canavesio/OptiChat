@@ -7,11 +7,13 @@ from typing import Any, NotRequired, TypedDict
 
 from optichat.backend.agents.root.render_queries import (
     QueryResult,
+    render_diagnosis,
     render_error,
     render_query_result,
 )
 from optichat.modeling import queries
-from optichat.modeling.persistence import load_structure
+from optichat.modeling.diagnosis import Diagnosis
+from optichat.modeling.persistence import load_diagnosis, load_structure
 from optichat.modeling.structure import Label, ModelStructure
 
 logger = logging.getLogger(__name__)
@@ -41,13 +43,20 @@ class ScenarioChange(TypedDict):
 class ChatStructure:
     """The structure of one version of a chat's model, read from its
     structure.json the first time it is needed and then kept, so a run that asks
-    nothing about the model does not read it."""
+    nothing about the model does not read it; likewise its infeasibility
+    diagnosis, from its diagnosis.json."""
 
     def __init__(self, model_objects_dir: Path, version: str):
         self._model_objects_dir = model_objects_dir
         self._version = version
         self._lock = threading.Lock()
         self._loaded: ModelStructure | str | None = None
+        self._diagnosis: Diagnosis | str | None = None
+        self._diagnosis_loaded = False
+
+    @property
+    def version(self) -> str:
+        return self._version
 
     def get(self) -> ModelStructure | str:
         """The structure, or why it could not be read."""
@@ -55,6 +64,30 @@ class ChatStructure:
             if self._loaded is None:
                 self._loaded = self._load_structure()
             return self._loaded
+
+    def get_diagnosis(self) -> Diagnosis | str | None:
+        """The infeasibility diagnosis saved when the version was loaded, None if
+        none was saved, or why it could not be read."""
+        with self._lock:
+            if not self._diagnosis_loaded:
+                self._diagnosis = self._load_diagnosis()
+                self._diagnosis_loaded = True
+            return self._diagnosis
+
+    def _load_diagnosis(self) -> Diagnosis | str | None:
+        try:
+            return load_diagnosis(self._model_objects_dir, self._version)
+        except (OSError, ValueError) as e:
+            logger.warning(
+                "The diagnosis of version '%s' in %s could not be read: %s",
+                self._version,
+                self._model_objects_dir,
+                e,
+            )
+            return (
+                f"The infeasibility diagnosis of the model version '{self._version}' "
+                "could not be read, so why it is infeasible is not available."
+            )
 
     def _load_structure(self) -> ModelStructure | str:
         try:
@@ -75,8 +108,8 @@ class ChatStructure:
 def model_tools(
     structure: ChatStructure,
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
-    """The tools `list_components`, `get_component`, `get_parameter_effects`
-    and `check_scenarios` over `structure`."""
+    """The tools `list_components`, `get_component`, `get_parameter_effects`,
+    `check_scenarios` and `get_infeasibility_diagnosis` over `structure`."""
 
     async def list_components(
         kind: str = "", pattern: str = "", offset: int = 0
@@ -262,7 +295,64 @@ def model_tools(
             ),
         )
 
-    return [list_components, get_component, get_parameter_effects, check_scenarios]
+    async def get_infeasibility_diagnosis(offset: int = 0) -> ToolResult:
+        """Reads why the model is infeasible, as Markdown text, from the
+        diagnosis computed when the model was loaded. It never solves the model
+        again and never changes it.
+
+        For an infeasible model the text gives:
+        - The outcome: the constraints can be relaxed to make the model feasible;
+          or the conflict is in the variables themselves (their bounds, domains
+          or integrality), so relaxing constraints does not help; or the
+          diagnosis did not finish, with its reason.
+        - The violations: the constraint instances to violate, which bound
+          (lower or upper) and by how much, for the model to become feasible;
+          whether it is a reduced set (only these are needed) or the time ran out
+          before reducing it. Also the least total violation over all
+          constraints.
+        - An irreducible infeasible subsystem (IIS) when one was computed (only
+          with the Gurobi solver): constraints and variable bounds that cannot
+          all hold together.
+        At most 50 violations and 50 IIS members per call: when the text says a
+        list is cut and gives the next page's offset, call again with it. When
+        the model is not infeasible, or no diagnosis was saved, the text says
+        so.
+
+        Args:
+            offset: Position of the first violation and of the first IIS member
+                to return, 0 for the first page.
+        """
+        page_offset = _integer(offset)
+        if page_offset is None or page_offset < 0:
+            return _error(f"offset must be an integer of at least 0, not {offset!r}.")
+        try:
+            model = await asyncio.to_thread(structure.get)
+            if isinstance(model, str):
+                return _error(model)
+            diagnosis = None
+            if model.solution.is_infeasible:
+                diagnosis = await asyncio.to_thread(structure.get_diagnosis)
+                if isinstance(diagnosis, str):
+                    return _error(diagnosis)
+            return {
+                "result": render_diagnosis(
+                    structure.version, model.solution.status, diagnosis, page_offset
+                )
+            }
+        except Exception:
+            logger.exception("The tool get_infeasibility_diagnosis failed")
+            return _error(
+                "The tool get_infeasibility_diagnosis failed unexpectedly; try "
+                "another question."
+            )
+
+    return [
+        list_components,
+        get_component,
+        get_parameter_effects,
+        check_scenarios,
+        get_infeasibility_diagnosis,
+    ]
 
 
 async def _answer(
