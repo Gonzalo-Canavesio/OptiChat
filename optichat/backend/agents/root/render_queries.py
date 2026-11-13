@@ -6,10 +6,13 @@ from optichat.backend.agents.illustrator.render import (
     parameter_note,
 )
 from optichat.modeling.queries import (
+    ACTIVE_TOLERANCE,
     AliasInfo,
+    ChangeApplied,
     ComponentList,
     ComponentSummary,
     ConstraintValues,
+    EntryRef,
     ExpressionValues,
     Headroom,
     IndexedSetValues,
@@ -19,12 +22,14 @@ from optichat.modeling.queries import (
     ParameterUse,
     ParameterValues,
     QueryError,
+    ScenarioCheck,
     SetValues,
     SortApplied,
     SortKey,
     SortOrder,
     ValueSummary,
     VariableValues,
+    ViolatedInstance,
 )
 from optichat.modeling.structure import ExpressionForm, Index, Label
 
@@ -68,6 +73,7 @@ QueryResult = (
     | ExpressionValues
     | ObjectiveInfo
     | ParameterEffects
+    | ScenarioCheck
     | QueryError
 )
 
@@ -97,6 +103,8 @@ def render_query_result(result: QueryResult) -> str:
             text = _objective(result)
         case ParameterEffects():
             text = _parameter_effects(result)
+        case ScenarioCheck():
+            text = _scenario_check(result)
     return text + "\n"
 
 
@@ -597,6 +605,195 @@ def _use_row(use: ParameterUse, duals: bool) -> list[str]:
     if duals:
         row += [_optional_number(use.dual), _optional_number(use.objective_rate)]
     return row
+
+
+def _scenario_check(result: ScenarioCheck) -> str:
+    draws = (
+        "uniformly in its range"
+        if result.distribution == "uniform"
+        else "from a normal centered in its range (standard deviation a sixth of "
+        "the range), clipped to the range"
+    )
+    lines = [
+        "## Scenario check of the current solution",
+        "",
+        "It checks the current solution only, the variables kept at their solution "
+        "values, against random scenarios of the changes below; it does not solve "
+        "the model again. A violated scenario does not mean the model becomes "
+        "infeasible, only that this solution stops being valid; a feasible "
+        "scenario does not mean the solution stays optimal.",
+        "",
+        f"Scenarios: {result.scenarios:,}, seed {result.seed}: in each one, every "
+        f"changed entry gets a new value drawn independently, {draws}. The same "
+        "changes, number of scenarios and seed give the same scenarios.",
+        "",
+        "### Changes",
+        "",
+        _table(
+            ("parameter", "index", "new value of each entry", "entries"),
+            [
+                [
+                    change.parameter,
+                    ", ".join(
+                        "*" if label is None else _label(label)
+                        for label in change.index
+                    ),
+                    _change_range(change),
+                    f"{change.entries:,}",
+                ]
+                for change in result.changes
+            ],
+        ),
+        "",
+        "### Result",
+        "",
+    ]
+    if not result.available:
+        lines.append(
+            "Not available: the model has no solution, so there is no current "
+            "solution to check."
+        )
+        return "\n".join(lines)
+    share = _number(round(100 * result.feasible / result.scenarios, 2))
+    lines += [
+        f"- The current solution stays feasible in {result.feasible:,} of "
+        f"{result.scenarios:,} scenarios ({share}%).",
+        f"- Constraint instances checked: {result.checked_instances:,}, those whose "
+        "slacks depend on a changed entry (no other instance can change). New "
+        "slack = current slack + the sum of each slack rate times its entry's "
+        "change; an instance is violated when a new slack is below "
+        f"-{_number(ACTIVE_TOLERANCE)} x max(1, |bound|).",
+        f"- {_exactness(result)}",
+    ]
+    if result.not_computed:
+        lines.append(
+            f"- Not checked: {result.not_computed:,} instances of constraints that "
+            "use a changed parameter, whose rates could not be computed (an "
+            "expression the differentiation does not support); they could be "
+            "violated too."
+        )
+    lines += ["", "### Violated constraint instances", ""]
+    if not result.total:
+        lines.append("None: no instance is violated in any scenario.")
+    else:
+        lines.append(
+            _paging(
+                result.total,
+                result.offset,
+                len(result.violations),
+                result.next_offset,
+                "violated instances",
+            )
+        )
+        lines.append(
+            "Sorted by the number of scenarios in which they are violated, then "
+            "by the worst violation: the largest amount by which the solution "
+            "passes the bound."
+        )
+        if result.violations:
+            rows = [
+                [
+                    _instance_name(v.constraint, v.index),
+                    f"{v.scenarios:,}",
+                    f"{_number(round(100 * v.scenarios / result.scenarios, 2))}%",
+                    _number(v.worst),
+                    _bound_passed(v),
+                ]
+                for v in result.violations
+            ]
+            lines += [
+                "",
+                _table(
+                    (
+                        "instance",
+                        "violated in scenarios",
+                        "share",
+                        "worst violation",
+                        "bound passed",
+                    ),
+                    rows,
+                ),
+            ]
+        if result.violated_equalities:
+            lines += _notes(
+                [
+                    f"{result.violated_equalities:,} violated instances are "
+                    "equalities, which any change of their slack violates while "
+                    "every variable keeps its value, also a variable the equality "
+                    "only defines (e.g. a total that solving again would "
+                    "recompute)."
+                ]
+            )
+    if result.zero_rate_total or result.nowhere_total:
+        lines += ["", "### Changed entries that move no slack", ""]
+    if result.zero_rate_total:
+        lines.append(
+            f"- Rate 0 at the current solution ({result.zero_rate_total:,}): "
+            f"{_entry_list(result.zero_rate, result.zero_rate_total)}. Their "
+            "parameter is in the constraints, but changing these entries moves no "
+            "slack of the current solution (e.g. they multiply variables that are "
+            "0 in it), so they cannot violate anything here."
+        )
+    if result.nowhere_total:
+        lines.append(
+            f"- In no constraint ({result.nowhere_total:,}): "
+            f"{_entry_list(result.nowhere, result.nowhere_total)}. Their parameter "
+            "appears in no constraint (only in variable bounds, the objective or "
+            "while building the model), so they change no slack."
+        )
+    return "\n".join(lines)
+
+
+def _bound_passed(violated: ViolatedInstance) -> str:
+    if violated.equality:
+        sides = {"lower": "below", "upper": "above", "both": "below or above"}
+        return f"equality ({sides[violated.bounds]})"
+    if violated.bounds == "both":
+        return "lower in some scenarios, upper in others"
+    return violated.bounds
+
+
+def _change_range(change: ChangeApplied) -> str:
+    numbers = [_number(n) for n in change.numbers]
+    match change.mode:
+        case "absolute":
+            return f"between {numbers[0]} and {numbers[1]}"
+        case "plus_minus":
+            return f"between its value - {numbers[0]} and its value + {numbers[0]}"
+        case "plus":
+            return f"between its value and its value + {numbers[0]}"
+        case "minus":
+            return f"between its value - {numbers[0]} and its value"
+        case "times":
+            return f"its value times a factor between {numbers[0]} and {numbers[1]}"
+
+
+def _exactness(result: ScenarioCheck) -> str:
+    if not result.linear:
+        return (
+            "Approximate: some changed entries appear nonlinearly, so their rates "
+            "hold only for small changes and the result may be wrong for larger "
+            "ones."
+        )
+    if result.shared_instances:
+        return (
+            f"Exact if the effects add up: {result.shared_instances:,} checked "
+            "instances depend on more than one changed entry, and the check adds "
+            "up their effects, which is exact unless two of those entries multiply "
+            "each other there (the stored rates cannot tell). Every rate is linear "
+            "in its entry."
+        )
+    return (
+        "Exact: every rate is linear in its entry and no instance depends on more "
+        "than one changed entry."
+    )
+
+
+def _entry_list(entries: Sequence[EntryRef], total: int) -> str:
+    text = ", ".join(_code(_instance_name(e.parameter, e.index)) for e in entries)
+    if total > len(entries):
+        text += f" and {total - len(entries):,} more"
+    return text
 
 
 def _instance_name(name: str, index: Index) -> str:

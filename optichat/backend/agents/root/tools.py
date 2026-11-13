@@ -3,7 +3,7 @@ import logging
 import threading
 from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from optichat.backend.agents.root.render_queries import (
     QueryResult,
@@ -21,6 +21,21 @@ ANY_LABEL = "*"
 
 ToolResult = dict[str, str]
 """What a tool returns: {"result": <Markdown text>}."""
+
+_MODE_ALIASES = {"+-": "plus_minus", "±": "plus_minus", "+/-": "plus_minus"}
+_MODE_ALIASES |= {"+": "plus", "-": "minus", "plusminus": "plus_minus"}
+"""Other spellings of the scenario modes an LLM may write (the legacy tool's
+symbols); the legacy "*" is not one: its delta d is the factor range [1 - d,
+1 + d] of "times"."""
+
+
+class ScenarioChange(TypedDict):
+    """How some entries of one parameter change in the scenarios."""
+
+    parameter: str
+    index: NotRequired[list[str]]
+    mode: str
+    numbers: list[float]
 
 
 class ChatStructure:
@@ -60,8 +75,8 @@ class ChatStructure:
 def model_tools(
     structure: ChatStructure,
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
-    """The tools `list_components`, `get_component` and `get_parameter_effects`
-    over `structure`."""
+    """The tools `list_components`, `get_component`, `get_parameter_effects`
+    and `check_scenarios` over `structure`."""
 
     async def list_components(
         kind: str = "", pattern: str = "", offset: int = 0
@@ -186,7 +201,68 @@ def model_tools(
             lambda model: _get_parameter_effects(model, name, index, offset),
         )
 
-    return [list_components, get_component, get_parameter_effects]
+    async def check_scenarios(
+        changes: list[ScenarioChange],
+        scenarios: int = queries.DEFAULT_SCENARIOS,
+        seed: int = queries.DEFAULT_SEED,
+        distribution: str = "uniform",
+        offset: int = 0,
+    ) -> ToolResult:
+        """Checks the current solution against random scenarios in which several
+        parameter entries change at once, as Markdown text, from rates computed
+        at the solution (the variables kept at their solution values). It never
+        solves the model again.
+
+        In each scenario every selected entry gets a new value drawn
+        independently in its range; the text gives:
+        - How many scenarios keep the current solution feasible (count and
+          share). It checks this solution only: a violated scenario does not
+          mean the model becomes infeasible (solving again could find another
+          solution), and a feasible one does not mean the solution stays
+          optimal. It gives no objective values. LP and MIP.
+        - The constraint instances violated, in how many scenarios and by how
+          much at worst (at most 50 per call, the most often violated first).
+        - Whether the result is exact or approximate (an entry that appears
+          nonlinearly), instances it could not check, and the changed entries
+          that move no slack (rate 0 at the solution, or in no constraint), which
+          cannot violate anything here.
+        The same arguments and seed always give the same scenarios. When the
+        model has no solution the text says it is not available. A problem with
+        the arguments (an unknown or immutable parameter, a wrong index, bad
+        numbers) comes back as an error message.
+
+        Args:
+            changes: One item per parameter that changes, each with:
+                "parameter": its exact name;
+                "index": one label per index set, "*" for any label (each entry
+                selected changes independently), e.g. ["wheat", "*"]; omit for a
+                scalar parameter;
+                "mode" and "numbers", the range of each entry's new value:
+                "absolute" [low, high] (new value between them);
+                "plus_minus" [amount] (value - amount to value + amount);
+                "plus" [amount] (value to value + amount);
+                "minus" [amount] (value - amount to value);
+                "times" [low, high] (value times a factor between them, e.g.
+                [0.9, 1.1] for +-10%, [1, 1.2] for up to +20%).
+                At most 200 entries in all, each in one change only.
+            scenarios: How many scenarios to draw, 40 by default, at most 1000.
+            seed: The seed of the random draws; keep the default unless the user
+                asks for other scenarios.
+            distribution: "uniform" (default) draws uniformly in the range;
+                "normal" draws from a normal centered in the range, clipped to
+                it.
+            offset: Position of the first violated instance to list, 0 for the
+                first page.
+        """
+        return await _answer(
+            structure,
+            "check_scenarios",
+            lambda model: _check_scenarios(
+                model, changes, scenarios, seed, distribution, offset
+            ),
+        )
+
+    return [list_components, get_component, get_parameter_effects, check_scenarios]
 
 
 async def _answer(
@@ -283,6 +359,121 @@ def _get_parameter_effects(
         index=[label for label in labels or () if label is not None],
         offset=page_offset,
     )
+
+
+def _check_scenarios(
+    model: ModelStructure,
+    changes: object,
+    scenarios: object,
+    seed: object,
+    distribution: object,
+    offset: object,
+) -> queries.ScenarioCheck | queries.QueryError:
+    if not isinstance(changes, list | tuple) or not changes:
+        return queries.QueryError(
+            message=(
+                "changes must be a list of changes, each with parameter, index, "
+                f"mode and numbers, not {changes!r}."
+            )
+        )
+    parsed = []
+    for number, change in enumerate(changes, start=1):
+        one = _scenario_change(change, number)
+        if isinstance(one, queries.QueryError):
+            return one
+        parsed.append(one)
+    count = _integer(scenarios)
+    if count is None:
+        return queries.QueryError(
+            message=f"scenarios must be an integer, not {scenarios!r}."
+        )
+    random_seed = _integer(seed)
+    if random_seed is None:
+        return queries.QueryError(message=f"seed must be an integer, not {seed!r}.")
+    if not isinstance(distribution, str | None):
+        return queries.QueryError(
+            message=f"distribution must be a text, not {distribution!r}."
+        )
+    page_offset = _integer(offset)
+    if page_offset is None:
+        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
+    return queries.check_scenarios(
+        model,
+        parsed,
+        scenarios=count,
+        seed=random_seed,
+        distribution=_choice(distribution) or "uniform",
+        offset=page_offset,
+    )
+
+
+def _scenario_change(
+    change: object, number: int
+) -> queries.ParameterChange | queries.QueryError:
+    """The change an LLM wrote, as the query takes it."""
+    where = f"Change {number}"
+    if not isinstance(change, dict):
+        return queries.QueryError(
+            message=(
+                f"{where} must be an object with parameter, index, mode and "
+                f"numbers, not {change!r}."
+            )
+        )
+    unknown = sorted(map(str, set(change) - set(ScenarioChange.__annotations__)))
+    if unknown:
+        return queries.QueryError(
+            message=(
+                f"{where} has unknown fields: {', '.join(unknown)}. Fields: "
+                "parameter, index, mode, numbers."
+            )
+        )
+    name = change.get("parameter")
+    if not isinstance(name, str) or not name.strip():
+        return queries.QueryError(
+            message=f"{where}: parameter must be a parameter's name, not {name!r}."
+        )
+    index = _index_filter(change.get("index"))
+    if isinstance(index, queries.QueryError):
+        return index.model_copy(update={"message": f"{where}: {index.message}"})
+    mode = change.get("mode")
+    if not isinstance(mode, str):
+        return queries.QueryError(
+            message=f"{where}: mode must be a text, not {mode!r}."
+        )
+    mode_name = _MODE_ALIASES.get(mode.strip(), _choice(mode))
+    numbers = change.get("numbers")
+    if isinstance(numbers, int | float | str) and not isinstance(numbers, bool):
+        numbers = [numbers]
+    if not isinstance(numbers, list | tuple):
+        return queries.QueryError(
+            message=f"{where}: numbers must be a list of numbers, not {numbers!r}."
+        )
+    values = [_number(n) for n in numbers]
+    if any(value is None for value in values):
+        return queries.QueryError(
+            message=f"{where}: numbers must be a list of numbers, not {numbers!r}."
+        )
+    return queries.ParameterChange(
+        parameter=name.strip(),
+        index=index,
+        mode=mode_name,
+        numbers=[value for value in values if value is not None],
+    )
+
+
+def _number(value: object) -> float | None:
+    """`value` as a number, also when an LLM wrote it as a text ("0.9"); None
+    if it is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
 
 
 def _choice(text: str | None) -> str:
