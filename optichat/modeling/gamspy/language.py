@@ -1,11 +1,14 @@
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import gamspy as gp
 
 from optichat.modeling.base import ModelingLanguage
+from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
+from optichat.modeling.gamspy.changes import apply_changes as apply_model_changes
 from optichat.modeling.gamspy.diagnosis import elastic_model, gurobi_iis
 from optichat.modeling.gamspy.extractor import extract_gamspy_model_info
 from optichat.modeling.gamspy.solver import solve_gamspy_model
@@ -91,6 +94,9 @@ class GAMSPy(ModelingLanguage[gp.Model]):
         self, model: gp.Model, termination_condition: TerminationCondition
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
+
+    def apply_changes(self, model: gp.Model, changes: Sequence[ModelChange]) -> None:
+        apply_model_changes(model, changes)
 
     def save(self, model: gp.Model, directory: Path) -> None:
         """Serialize the model's container to <directory>/model.zip and write

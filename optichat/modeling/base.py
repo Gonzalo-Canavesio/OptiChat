@@ -1,8 +1,10 @@
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType, get_original_bases
 from typing import Any, ClassVar, get_args, get_origin
 
+from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
@@ -92,6 +94,15 @@ class ModelingLanguage[M](ABC):
 
         The model must already be solved, with `termination_condition` as how
         solving it ended.
+        """
+
+    @abstractmethod
+    def apply_changes(self, model: M, changes: Sequence[ModelChange]) -> None:
+        """Apply `changes` to `model`, in place and in order.
+
+        They must be the changes validate_changes returned for the model's
+        structure, so they can apply and name every entry with the model's own
+        labels. Raise ValueError if the model still has no such entry.
         """
 
     @abstractmethod

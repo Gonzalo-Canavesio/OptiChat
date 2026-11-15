@@ -3,7 +3,7 @@ their validation against the version's structure (odd/tasks/what-if-versions.md,
 T2: S3). Applying them to a real model is each language's job."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -118,17 +118,29 @@ class _Instance:
     upper: float | None
     fixed: bool
     integer: bool
+    domains: tuple[str, ...] = ()
+    rules: tuple["_BoundRule", ...] = ()
+    """The bounds its domains cannot solve with (_UNSOLVABLE_BOUNDS)."""
 
 
-def validate_changes(structure: ModelStructure, changes: Sequence[ModelChange]) -> None:
+def validate_changes(
+    structure: ModelStructure, changes: Sequence[ModelChange]
+) -> tuple[ModelChange, ...]:
     """Check that `changes` can apply, in order, to the model whose structure is
     `structure`: each change against the model as the earlier ones leave it (e.g.
     raising an upper bound, then fixing above the old one). Raise InvalidChangeError
-    for the first change that cannot."""
+    for the first change that cannot, including a bound or fix the variable's
+    domain cannot solve with (_UNSOLVABLE_BOUNDS, e.g. a GAMS binary's upper bound
+    2); a variable with several domains follows only the rules all of them have.
+
+    Return them with each index written in the structure's own labels (e.g. the
+    label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs.
+    """
     if not changes:
         raise InvalidChangeError(None, None, "Give at least one change.")
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
+    validated: list[ModelChange] = []
     for position, change in enumerate(changes, start=1):
         if isinstance(change, ParameterChange):
             name = change.parameter
@@ -143,6 +155,7 @@ def validate_changes(structure: ModelStructure, changes: Sequence[ModelChange]) 
             _record(
                 changed, ("parameter", name, _index_key(stored)), "this entry", invalid
             )
+            validated.append(change.model_copy(update={"index": stored}))
             continue
         variable_value = _variable_instance(structure, change, invalid)
         instance_key = (name, _index_key(variable_value.index))
@@ -165,6 +178,135 @@ def validate_changes(structure: ModelStructure, changes: Sequence[ModelChange]) 
                 if not instance.fixed:
                     raise invalid("it is not fixed, so it cannot be unfixed.")
                 instance.fixed = False
+        validated.append(change.model_copy(update={"index": variable_value.index}))
+    return tuple(validated)
+
+
+_DOMAIN_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    # Pyomo: a Var's bound in force is the tighter of its own and its domain's,
+    # so a looser one set with setlb/setub has no effect
+    "NonNegativeReals": (0, None),
+    "PositiveReals": (0, None),
+    "NonPositiveReals": (None, 0),
+    "NegativeReals": (None, 0),
+    "NonNegativeIntegers": (0, None),
+    "PositiveIntegers": (1, None),
+    "NonPositiveIntegers": (None, 0),
+    "NegativeIntegers": (None, -1),
+    "Binary": (0, 1),
+    "Boolean": (0, 1),
+    "UnitInterval": (0, 1),
+    "PercentFraction": (0, 1),
+}
+"""The (lower, upper) bounds a domain keeps in force whatever bound is set,
+keyed by the domain's name exactly as `Variable.value_domains` has it; None where
+it keeps none. Only domains that override a bound (probe with HiGHS, 2026-11-22):
+GAMS's types ("positive", "binary", ...) only give the default bounds, so GAMS
+uses the bound set (or stops the solve with a matrix error, which
+validate_changes rejects first: _UNSOLVABLE_BOUNDS) and no GAMS type is here."""
+
+
+@dataclass(frozen=True)
+class _BoundRule:
+    """A bound a domain cannot solve with: the solve fails instead of overriding
+    it."""
+
+    sides: frozenset[str]
+    """The bounds ("lower", "upper") it applies to."""
+    allows: Callable[[float | None], bool]
+    """Whether a bound (None: no bound) can be set."""
+    reason: str
+    """Why not, for the user; {domain} is the domain's name."""
+
+
+_ZERO_OR_ONE = _BoundRule(
+    frozenset({"lower", "upper"}),
+    lambda bound: bound in (0, 1),
+    "the bounds of {domain} variables must be 0 or 1",
+)
+_INTEGER_BOUNDS = _BoundRule(
+    frozenset({"lower", "upper"}),
+    lambda bound: bound is None or bound.is_integer(),
+    "the bounds of {domain} variables must be integers",
+)
+_NONNEGATIVE_LOWER = _BoundRule(
+    frozenset({"lower"}),
+    lambda bound: bound is not None and bound >= 0,
+    "the lower bound of {domain} variables must be ≥ 0",
+)
+
+_UNSOLVABLE_BOUNDS: dict[str, tuple[_BoundRule, ...]] = {
+    # GAMS types: the solve stops with "Matrix error" (GamspyException, return
+    # code 3) instead of overriding these bounds
+    "binary": (_ZERO_OR_ONE,),
+    "integer": (_INTEGER_BOUNDS,),
+    "semicont": (_NONNEGATIVE_LOWER,),
+    "semiint": (_NONNEGATIVE_LOWER, _INTEGER_BOUNDS),
+}
+"""The bounds a domain cannot solve with, keyed by the domain's name exactly as
+`Variable.value_domains` has it; validate_changes rejects them (S9). Probe with
+HiGHS, 2026-11-22: GAMS binary with a bound other than 0 or 1 (None and
+fractional included), integer and semiint with a fractional bound, semicont and
+semiint with a negative or no lower bound, and a fix at such a value. GAMS free,
+positive and negative and every Pyomo domain take any bound (Pyomo overrides
+some, see _DOMAIN_BOUNDS), so none of them is here, and no domain is in both
+tables: a rejected change never warns."""
+
+
+def _domain_rules(domains: Sequence[str]) -> tuple[_BoundRule, ...]:
+    """The rules of _UNSOLVABLE_BOUNDS a variable with `domains` must follow:
+    those every one of its domains has, as the structure does not say which
+    instance has which domain."""
+    if not domains:
+        return ()
+    rules = _UNSOLVABLE_BOUNDS.get(domains[0], ())
+    others = [_UNSOLVABLE_BOUNDS.get(d, ()) for d in domains[1:]]
+    return tuple(r for r in rules if all(r in o for o in others))
+
+
+def _domain_name(domains: Sequence[str], rule: _BoundRule) -> str:
+    """The names, joined, of `domains` that have `rule`."""
+    return "/".join(d for d in domains if rule in _UNSOLVABLE_BOUNDS.get(d, ()))
+
+
+def change_warnings(
+    structure: ModelStructure, changes: Sequence[ModelChange]
+) -> tuple[str, ...]:
+    """Warnings, for the user, about `changes` (as validate_changes returns them)
+    that apply but do not have the effect they ask for: a bound the variable's
+    domain overrides, e.g. removing the lower bound of a NonNegativeReals variable
+    leaves it at 0. Each names the change as InvalidChangeError does.
+
+    A variable whose instances have different domains gives no warning, as the
+    structure does not say which instance has which.
+    """
+    variables = {v.name: v for v in structure.variables}
+    warnings: list[str] = []
+    for position, change in enumerate(changes, start=1):
+        if not isinstance(change, BoundChange):
+            continue
+        variable = variables.get(change.variable)
+        domains = (variable.value_domains if variable else None) or ()
+        if len(domains) != 1 or domains[0] not in _DOMAIN_BOUNDS:
+            continue
+        domain = domains[0]
+        lower, upper = _DOMAIN_BOUNDS[domain]
+        new = change.value
+        if change.side == "lower":
+            kept, sign = lower, "≥"
+            overridden = kept is not None and (new is None or new < kept)
+        else:
+            kept, sign = upper, "≤"
+            overridden = kept is not None and (new is None or new > kept)
+        if not overridden:
+            continue
+        asked = "removed" if new is None else f"{new:g}"
+        entry = _entry_text(change.variable, change.index)
+        warnings.append(
+            f"Change {position} ({entry}): its {change.side} bound stays {kept:g}, "
+            f"not {asked}, because its domain {domain} keeps it {sign} {kept:g}."
+        )
+    return tuple(warnings)
 
 
 @dataclass(frozen=True)
@@ -287,7 +429,14 @@ def _instance(structure: ModelStructure, name: str, value: VariableValue) -> _In
     variable = next(v for v in structure.variables if v.name == name)
     domains = variable.value_domains or ()
     integer = bool(domains) and all(d.casefold() in _INTEGER_DOMAINS for d in domains)
-    return _Instance(value.lower, value.upper, value.fixed, integer)
+    return _Instance(
+        value.lower,
+        value.upper,
+        value.fixed,
+        integer,
+        tuple(domains),
+        _domain_rules(domains),
+    )
 
 
 def _check_bound(instance: _Instance, change: BoundChange, invalid: _Invalid) -> None:
@@ -296,6 +445,13 @@ def _check_bound(instance: _Instance, change: BoundChange, invalid: _Invalid) ->
             "it is fixed, so its bounds cannot change: unfix it first, in an earlier "
             "change of this list."
         )
+    for rule in instance.rules:
+        if change.side in rule.sides and not rule.allows(change.value):
+            asked = "removed" if change.value is None else f"{change.value:g}"
+            raise invalid(
+                f"its {change.side} bound cannot be {asked}: "
+                + _unsolvable(instance, rule)
+            )
     lower = change.value if change.side == "lower" else instance.lower
     upper = change.value if change.side == "upper" else instance.upper
     if lower is not None and upper is not None and lower > upper:
@@ -318,7 +474,21 @@ def _check_fix(instance: _Instance, change: FixChange, invalid: _Invalid) -> Non
         )
     if instance.integer and not value.is_integer():
         raise invalid(f"it takes integer values, so it cannot be fixed at {value:g}.")
+    for rule in instance.rules:
+        # A fix sets both bounds to the value
+        if not rule.allows(value):
+            raise invalid(
+                f"it cannot be fixed at {value:g}: " + _unsolvable(instance, rule)
+            )
     instance.fixed = True
+
+
+def _unsolvable(instance: _Instance, rule: _BoundRule) -> str:
+    """The end of the message of a change `rule` rejects."""
+    domain = _domain_name(instance.domains, rule)
+    return (
+        rule.reason.format(domain=domain) + ", or the solver stops with a matrix error."
+    )
 
 
 def _message(error: QueryError) -> str:
