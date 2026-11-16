@@ -3,6 +3,7 @@ import multiprocessing
 import os
 import sys
 import traceback
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
+from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
@@ -37,7 +39,7 @@ _DIAGNOSIS_MARGIN_SECONDS: float = 10
 """Extra wait for a diagnosis: a solver may overrun its time limit a little, and
 the diagnosis is saved after its time limit."""
 
-_LOAD_WAIT_SECONDS = (
+LOAD_WAIT_SECONDS = (
     LOAD_TIMEOUT_SECONDS + DIAGNOSIS_TIME_LIMIT_SECONDS + _DIAGNOSIS_MARGIN_SECONDS
 )
 """How long the parent waits for the loading child: loading, solving and saving,
@@ -99,33 +101,65 @@ def load_model_file(
     what is known about it (see LoadedModel).
 
     Raises ModelFileError if the file fails, does not finish within
-    _LOAD_WAIT_SECONDS or its process dies. A failed diagnosis is not a failure
+    LOAD_WAIT_SECONDS or its process dies. A failed diagnosis is not a failure
     of the load.
     """
     model_path = os.path.abspath(model_path)
     name = os.path.basename(model_path)
+    return run_in_child(
+        _load_model_file_in_process,
+        (model_path, solver, Path(directory).resolve()),
+        process_name=f"optichat-load-{name}",
+        wait_seconds=LOAD_WAIT_SECONDS,
+        describe=partial(describe_load_error, model_path=model_path),
+        label=name,
+        timeout_text="the model did not load",
+        process_text="the model process",
+        error=ModelFileError,
+    )
 
+
+def run_in_child[T](
+    function: Callable[..., T],
+    args: tuple[Any, ...],
+    *,
+    process_name: str,
+    wait_seconds: float,
+    describe: Callable[[Exception], str],
+    label: str,
+    timeout_text: str,
+    process_text: str,
+    error: Callable[[str], Exception],
+) -> T:
+    """Run `function(*args)` in a new spawned process and return its result.
+
+    `function`, `args`, `describe` and the result must be picklable. Raise
+    `error(message)`, with a message for the user, if `function` raises (the
+    message is `describe` of what it raised), does not finish within
+    `wait_seconds` ("<label>: TimeoutError: <timeout_text> within N seconds"), or
+    its process dies ("<label>: RuntimeError: <process_text> exited with code
+    N"). The process never outlives this call.
+    """
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
-        target=_load_in_child,
-        args=(sender, model_path, solver, Path(directory).resolve()),
-        name=f"optichat-load-{name}",
+        target=_child_main,
+        args=(sender, function, args, describe),
+        name=process_name,
     )
     process.start()
     sender.close()
     try:
-        if not receiver.poll(_LOAD_WAIT_SECONDS):
-            raise ModelFileError(
-                f"{name}: TimeoutError: the model did not load within "
-                f"{_LOAD_WAIT_SECONDS:g} seconds"
+        if not receiver.poll(wait_seconds):
+            raise error(
+                f"{label}: TimeoutError: {timeout_text} within {wait_seconds:g} seconds"
             )
         try:
             result = receiver.recv()
         except EOFError:
             process.join(_EXIT_GRACE_SECONDS)
-            raise ModelFileError(
-                f"{name}: RuntimeError: the model process exited with code "
+            raise error(
+                f"{label}: RuntimeError: {process_text} exited with code "
                 f"{process.exitcode}"
             ) from None
         process.join(_EXIT_GRACE_SECONDS)
@@ -137,24 +171,24 @@ def load_model_file(
 
     if result[0] == "error":
         _, description, details = result
-        raise ModelFileError(description)
-    _, loaded = result
-    return loaded
+        raise error(description)
+    _, value = result
+    return value
 
 
-def _load_in_child(
-    sender: Connection, model_path: str, solver: Solver, directory: Path
+def _child_main(
+    sender: Connection,
+    function: Callable[..., Any],
+    args: tuple[Any, ...],
+    describe: Callable[[Exception], str],
 ) -> None:
-    """Entry point of the child process: send ("ok", LoadedModel) or ("error",
-    description, traceback)."""
+    """Entry point of a run_in_child process: send ("ok", function(*args)) or
+    ("error", description, traceback)."""
     try:
         try:
-            loaded = _load_model_file_in_process(model_path, solver, directory)
-            sender.send(("ok", loaded))
+            sender.send(("ok", function(*args)))
         except Exception as e:
-            sender.send(
-                ("error", describe_load_error(e, model_path), traceback.format_exc())
-            )
+            sender.send(("error", describe(e), traceback.format_exc()))
     finally:
         sender.close()
 
@@ -163,15 +197,49 @@ def _load_model_file_in_process(
     model_path: str, solver: Solver, directory: Path
 ) -> LoadedModel:
     """What load_model_file does, in this process: run the model file, solve it,
-    save it and its structure in <directory>/<base_version(model_path)>/, diagnose
-    and save the diagnosis if it is infeasible, save its version.json last (so the
-    version is listed only once complete), and return what is known about it.
+    save it as the base version (save_solved_version) in
+    <directory>/<base_version(model_path)>/, and return what is known about it.
     Changes the process (see _run_model_file), so only the loading child calls
     it."""
     _, model = _run_model_file(model_path)
-    version = base_version(model_path)
     solved = solve(model, solver)
     info = solved.extract()
+    saved = save_solved_version(
+        solved, solver, directory, base_version(model_path), parent=None, changes=()
+    )
+    return LoadedModel(
+        modeling_language=solved.language.name,
+        info=info,
+        structure=saved.structure,
+        diagnosis=saved.diagnosis,
+    )
+
+
+@dataclass(frozen=True)
+class SavedVersion:
+    """What save_solved_version saved about one version."""
+
+    info: VersionInfo
+    """Its version.json."""
+    structure: ModelStructure
+    """Its content, independent of its modeling language."""
+    diagnosis: Diagnosis | None
+    """Why it is infeasible; None if solving did not find it infeasible."""
+
+
+def save_solved_version(
+    solved: SolvedModel,
+    solver: Solver,
+    directory: Path,
+    version: str,
+    parent: str | None,
+    changes: Sequence[ModelChange],
+) -> SavedVersion:
+    """Save a model just solved with `solver` as <directory>/<version>/: the model
+    and its structure, its diagnosis (with `solver`) if it is infeasible, and last
+    its version.json, created now from `parent` with `changes`, so the version is
+    listed only once complete. The same steps for a loaded model file (the base
+    version) and for a version created from another (what_if.create_version)."""
     structure = solved.structure()
     save(solved, directory, version)
     save_structure(directory, version, structure)
@@ -179,22 +247,16 @@ def _load_model_file_in_process(
     if is_infeasible(solved.termination_condition):
         diagnosis = _diagnose(solved, solver)
         save_diagnosis(directory, version, diagnosis)
-    save_version_info(
-        directory,
-        VersionInfo(
-            name=version,
-            parent=None,
-            created_at=datetime.now(UTC),
-            status=structure.solution.status,
-            objective_value=structure.solution.objective_value,
-        ),
+    info = VersionInfo(
+        name=version,
+        parent=parent,
+        created_at=datetime.now(UTC),
+        status=structure.solution.status,
+        objective_value=structure.solution.objective_value,
+        changes=tuple(changes),
     )
-    return LoadedModel(
-        modeling_language=solved.language.name,
-        info=info,
-        structure=structure,
-        diagnosis=diagnosis,
-    )
+    save_version_info(directory, info)
+    return SavedVersion(info=info, structure=structure, diagnosis=diagnosis)
 
 
 def _diagnose(solved: SolvedModel, solver: Solver) -> Diagnosis:
