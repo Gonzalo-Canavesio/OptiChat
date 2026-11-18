@@ -111,10 +111,14 @@ def _instance(
     container: gp.Container, name: str, index: Index
 ) -> tuple[gp.Variable, tuple[str, ...]]:
     """The variable named `name` and the labels of its instance at `index`,
-    checked to be one it has."""
+    checked to be one it has: one with a record, or, as a model not solved yet
+    (e.g. a GAMSPy restore runs its file again) has no records, one in its
+    domain."""
     variable = _symbol(container, name, gp.Variable)
     labels = _labels(index)
-    if len(labels) != variable.dimension or (labels and _row(variable, labels) is None):
+    if len(labels) != variable.dimension or (
+        labels and _row(variable, labels) is None and not _in_domain(variable, labels)
+    ):
         raise ValueError(f"The variable '{name}' has no instance at {index}.")
     return variable, labels
 

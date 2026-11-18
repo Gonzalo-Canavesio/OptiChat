@@ -116,7 +116,9 @@ class ModelingLanguage[M](ABC):
     @abstractmethod
     def restore(self, directory: Path) -> M:
         """The model `save` wrote into `directory`, ready to be modified and solved
-        again."""
+        again, and complete: its structure and diagnosis can be extracted. It may
+        run the model's own code (GAMSPy runs its model file again), so only a
+        child process may call it; it never writes into `directory`."""
 
     @abstractmethod
     def elastic_model(self, model: M, solver: Solver) -> ElasticModel:

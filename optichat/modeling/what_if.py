@@ -1,13 +1,12 @@
 """Creating a model version from another one and typed changes, the same for every
-modeling language (odd/tasks/what-if-versions.md, T4: S4, S5, S7).
+modeling language (odd/tasks/what-if-versions.md, T4 and T5: S4, S5, S7).
 
 The parent version is restored with its language's `restore`, the changes are
 applied with its `apply_changes`, and the result is solved and saved with the same
 steps as a loaded model file (loading.save_solved_version). How a language gets a
-complete model back lives only in its `save`/`restore`: Pyomo's restore already
-gives one; GAMSPy's restored model solves, but its structure cannot be extracted
-until its restore re-runs the model file (T5), so creating a GAMSPy version fails
-with VersionError until then.
+complete model back lives only in its `save`/`restore`: Pyomo restores its pickled
+model; GAMSPy runs its model file again and reapplies every change since the base
+version.
 """
 
 import shutil
