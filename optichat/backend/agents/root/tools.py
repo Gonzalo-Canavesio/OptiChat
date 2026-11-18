@@ -14,6 +14,7 @@ from optichat.backend.agents.root.render_queries import (
 from optichat.modeling import queries
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.persistence import load_diagnosis, load_structure
+from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import Label, ModelStructure
 
 logger = logging.getLogger(__name__)
@@ -106,10 +107,14 @@ class ChatStructure:
 
 
 def model_tools(
-    structure: ChatStructure,
+    structure: ChatStructure, solver: Solver
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
     """The tools `list_components`, `get_component`, `get_parameter_effects`,
-    `check_scenarios` and `get_infeasibility_diagnosis` over `structure`."""
+    `check_scenarios` and `get_infeasibility_diagnosis` over `structure`.
+
+    `solver` is the solver of the run's message, kept for the tools that solve
+    the model (none yet): each message brings its own, so it is never stored.
+    """
 
     async def list_components(
         kind: str = "", pattern: str = "", offset: int = 0

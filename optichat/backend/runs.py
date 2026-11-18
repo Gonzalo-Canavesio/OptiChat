@@ -18,6 +18,7 @@ from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import APP_NAME, USER_ID, ChatStore
 from optichat.backend.initialization import InitializedModel
 from optichat.llm.models import ProfileConfig
+from optichat.modeling.solvers import Solver
 
 logger = logging.getLogger(__name__)
 
@@ -66,55 +67,66 @@ class ReplyError(Exception):
         super().__init__(f"The message could not be answered: {reason}")
 
 
-def get_root_agent(profile: ProfileConfig, structure: ChatStructure) -> BaseAgent:
-    """The root agent of `profile`, with the tools that read `structure`, built for
-    each run.
+def get_root_agent(
+    profile: ProfileConfig, structure: ChatStructure, solver: Solver
+) -> BaseAgent:
+    """The root agent of `profile`, with the tools that read `structure` and solve
+    with `solver`, built for each run.
 
     Not cached: building it takes a fraction of a millisecond, and it reads the
     profile's connection (API key) then, so an edited connection applies to the
     next run.
     """
-    return create_root_agent(profile, structure)
+    return create_root_agent(profile, structure, solver)
 
 
 async def write_first_message(
     store: ChatStore,
     chat_id: str,
     profile: ProfileConfig,
+    solver: Solver,
     description: ModelDescription,
     model: InitializedModel,
     locale: str | None,
 ) -> None:
     """Have the root agent of `profile` write the first message of the chat, which
-    introduces `model` in the language of `locale` (English when None).
+    introduces `model` in the language of `locale` (English when None); its tools
+    solve with `solver`, the one the chat was created with.
 
     The request it answers is stored in the chat's session as a user message that
     the chat history hides (chats.is_initial_summary_request). Raises
     FirstMessageError if the run fails or ends without a message.
     """
     request = build_initial_summary_request(description, model, locale)
-    failure = await _run_root_agent(store, chat_id, profile, request)
+    failure = await _run_root_agent(store, chat_id, profile, solver, request)
     if failure:
         raise FirstMessageError(failure)
 
 
 async def answer_message(
-    store: ChatStore, chat_id: str, profile: ProfileConfig, message: str
+    store: ChatStore,
+    chat_id: str,
+    profile: ProfileConfig,
+    solver: Solver,
+    message: str,
 ) -> None:
     """Have the root agent of `profile` answer the user's `message` in the chat.
+
+    Its tools solve with `solver`, the one sent with the message: each message
+    brings its own, and the chat's state does not keep it.
 
     The run stores the message and the answer in the chat's session. Raises
     ReplyError if the run fails or ends without a message, including an answer cut
     by the profile's max_tokens; the user's message, and whatever the run stored
     before failing (e.g. only thoughts or the cut answer), stay in the session.
     """
-    failure = await _run_root_agent(store, chat_id, profile, message)
+    failure = await _run_root_agent(store, chat_id, profile, solver, message)
     if failure:
         raise ReplyError(failure)
 
 
 async def _run_root_agent(
-    store: ChatStore, chat_id: str, profile: ProfileConfig, text: str
+    store: ChatStore, chat_id: str, profile: ProfileConfig, solver: Solver, text: str
 ) -> str | None:
     """Run the root agent of `profile` on `text`, sent as a user message of the chat,
     after the chat's other runs.
@@ -125,7 +137,8 @@ async def _run_root_agent(
     when it ends without visible text. An error the agent recovered from in a
     later event does not fail the run.
 
-    The agent's tools read the structure of the chat's base version.
+    The agent's tools read the structure of the chat's base version and solve
+    with `solver`.
     """
     session = await store.get_session(chat_id)
     if session is None:
@@ -136,7 +149,7 @@ async def _run_root_agent(
     )
     runner = Runner(
         app_name=APP_NAME,
-        agent=get_root_agent(profile, structure),
+        agent=get_root_agent(profile, structure, solver),
         session_service=store.sessions,
     )
     content = types.Content(role="user", parts=[types.Part(text=text)])

@@ -216,7 +216,7 @@ async def create_chat(
         )
         await store.create_session(chat_id, state)
         await write_first_message(
-            store, chat_id, profile, description, model, form.locale
+            store, chat_id, profile, form.solver, description, model, form.locale
         )
     except Exception:
         await store.discard_chat(chat_id)
@@ -232,7 +232,5 @@ async def send_message(
 ) -> ChatDetail:
     await _get_session(store, chat_id)
     profile = _get_profile(request.profile_label)
-    # The root's tools only read the saved structure, so it needs no solver
-    # (request.solver)
-    await answer_message(store, chat_id, profile, request.message)
+    await answer_message(store, chat_id, profile, request.solver, request.message)
     return await _chat_detail(store, chat_id)
