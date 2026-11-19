@@ -5,15 +5,19 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
+from pydantic import TypeAdapter, ValidationError
+
 from optichat.backend.agents.root.render_queries import (
     QueryResult,
+    render_created_version,
     render_diagnosis,
     render_error,
     render_query_result,
     render_read_version,
     render_versions,
 )
-from optichat.modeling import queries
+from optichat.modeling import queries, what_if
+from optichat.modeling.changes import InvalidChangeError, ModelChange
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.persistence import (
     list_versions,
@@ -47,6 +51,22 @@ class ScenarioChange(TypedDict):
     index: NotRequired[list[str]]
     mode: str
     numbers: list[float]
+
+
+class VersionChange(TypedDict):
+    """One change to a model version, as an LLM writes it for solve_with_changes:
+    `kind` and the fields of that kind (optichat/modeling/changes.py)."""
+
+    kind: str
+    parameter: NotRequired[str]
+    variable: NotRequired[str]
+    index: NotRequired[list[str]]
+    side: NotRequired[str]
+    value: NotRequired[float | None]
+
+
+_CHANGE_KINDS = ("parameter", "bound", "fix", "unfix")
+_MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
 
 
 class ChatStructure:
@@ -136,6 +156,11 @@ class ChatVersions:
     def base_version(self) -> str:
         return self._base_version
 
+    @property
+    def model_objects_dir(self) -> Path:
+        """The directory holding one directory per version."""
+        return self._model_objects_dir
+
     def structure(self, version: str) -> ChatStructure | None:
         """The structure of `version`; None if the chat has no such version."""
         with self._lock:
@@ -174,14 +199,16 @@ def model_tools(
     versions: ChatVersions, solver: Solver
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
     """The tools `list_versions` and, over any of `versions`, `list_components`,
-    `get_component`, `get_parameter_effects`, `check_scenarios` and
-    `get_infeasibility_diagnosis`.
+    `get_component`, `get_parameter_effects`, `check_scenarios`,
+    `get_infeasibility_diagnosis` and `solve_with_changes`, which creates a new
+    version the other tools then read in the same run.
 
-    Each read tool takes an optional `version`; without it, it reads the chat's
+    Each of them takes an optional `version`; without it, it uses the chat's
     only version, and asks for one when the chat has several (S1).
 
-    `solver` is the solver of the run's message, kept for the tools that solve
-    the model (none yet): each message brings its own, so it is never stored.
+    `solver` is the solver of the run's message, the one `solve_with_changes`
+    solves new versions with: each message brings its own, so it is never
+    stored (S2).
     """
 
     async def list_versions() -> ToolResult:
@@ -478,6 +505,84 @@ def model_tools(
                 "another question."
             )
 
+    async def solve_with_changes(
+        changes: list[VersionChange], version: str = ""
+    ) -> ToolResult:
+        """Changes a version of the model, solves it again and saves the result
+        as a new version (v1, v2, ...), created from that version (its parent);
+        returns what happened as Markdown text. The parent never changes. Use it
+        for what-if questions ("what if the demand rises to 120?") and why-not
+        questions (fix the variable at the value the user asks about and compare
+        the objectives). Solving may take a while.
+
+        The text gives the new version's name and its parent, the changes as
+        applied (entries named as the read tools name them, e.g. `x[wheat]`),
+        warnings about changes that applied without the effect they ask for
+        (e.g. a lower bound the variable's domain keeps at 0): tell the user
+        about them; how solving ended, the new objective value and its change
+        from the parent's objective (absolute and relative). When the new
+        version is infeasible the text says so: read why with
+        `get_infeasibility_diagnosis` and that version. Read the new version
+        with the other tools by passing its name as `version`. A change that
+        cannot apply (an unknown or immutable parameter, a wrong index, a bound
+        the variable's type cannot take, two changes to the same entry) or a
+        failed solve comes back as an error message, and no version is created.
+
+        Args:
+            changes: The changes, applied in order, each an object with "kind"
+                and the fields of that kind:
+                "parameter": set one entry of a parameter: "parameter" (its
+                exact name), "index" (one label per index set, e.g.
+                ["wheat", "calorie"]; omit for a scalar parameter), "value"
+                (its new value, a number).
+                "bound": set or remove one bound of one variable instance:
+                "variable" (its exact name), "index" (one label per index set;
+                omit for a scalar variable), "side" ("lower" or "upper"),
+                "value" (the new bound, or null to remove it).
+                "fix": fix one variable instance at a value, so solving cannot
+                change it: "variable", "index", "value".
+                "unfix": free a fixed variable instance: "variable", "index".
+                No "*" in an index: each change names one entry; give one
+                change per entry, at most one per entry and side.
+            version: The model version to change, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
+        """
+        parsed = _version_changes(changes)
+        if isinstance(parsed, dict):
+            return parsed
+        try:
+            structure = await asyncio.to_thread(_version_structure, versions, version)
+            if isinstance(structure, dict):
+                return structure
+            parent = await asyncio.to_thread(structure.get)
+            if isinstance(parent, str):
+                return _error(parent)
+            try:
+                created = await asyncio.to_thread(
+                    what_if.create_version,
+                    versions.model_objects_dir,
+                    structure.version,
+                    parsed,
+                    solver,
+                )
+            except InvalidChangeError as e:
+                return _error(str(e))
+            except FileNotFoundError:  # its structure vanished meanwhile
+                return _error(f"The chat has no model version {structure.version!r}.")
+            except what_if.VersionError as e:
+                return _error(str(e))
+            return {
+                "result": render_created_version(
+                    created.info, parent.solution.objective_value, created.warnings
+                )
+            }
+        except Exception:
+            logger.exception("The tool solve_with_changes failed")
+            return _error(
+                "The tool solve_with_changes failed unexpectedly; try another question."
+            )
+
     return [
         list_versions,
         list_components,
@@ -485,6 +590,7 @@ def model_tools(
         get_parameter_effects,
         check_scenarios,
         get_infeasibility_diagnosis,
+        solve_with_changes,
     ]
 
 
@@ -685,6 +791,47 @@ def _check_scenarios(
         distribution=_choice(distribution) or "uniform",
         offset=page_offset,
     )
+
+
+def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
+    """The changes an LLM wrote for solve_with_changes, as typed changes, or the
+    error to answer for the first one that is not well formed. Whether they
+    apply to the model is create_version's check."""
+    if not isinstance(changes, list | tuple) or not changes:
+        return _error(
+            "changes must be a list of changes, each an object with kind and the "
+            f"fields of its kind, not {changes!r}."
+        )
+    parsed: list[ModelChange] = []
+    for number, change in enumerate(changes, start=1):
+        where = f"Change {number}"
+        if not isinstance(change, dict):
+            return _error(
+                f"{where} must be an object with kind and the fields of its kind, "
+                f"not {change!r}."
+            )
+        kind = change.get("kind")
+        kind_name = _choice(kind) if isinstance(kind, str) else None
+        if kind_name not in _CHANGE_KINDS:
+            return _error(
+                f"{where}: kind must be one of "
+                f"{', '.join(f'{k!r}' for k in _CHANGE_KINDS)}, not {kind!r}."
+            )
+        fields = {**change, "kind": kind_name}
+        index = fields.get("index")
+        if index is None:
+            fields.pop("index", None)
+        elif isinstance(index, str | int | float) and not isinstance(index, bool):
+            fields["index"] = [index]
+        try:
+            parsed.append(_MODEL_CHANGE.validate_python(fields))
+        except ValidationError as e:
+            problems = "; ".join(
+                f"{'.'.join(map(str, error['loc'][1:])) or 'change'}: {error['msg']}"
+                for error in e.errors()
+            )
+            return _error(f"{where} ({kind_name}): {problems}.")
+    return parsed
 
 
 def _scenario_change(

@@ -15,11 +15,11 @@ def create_root_agent(
     Its tools, `list_versions`, `list_components`, `get_component`,
     `get_parameter_effects`, `check_scenarios` and `get_infeasibility_diagnosis`,
     read `versions`: the versions of the chat's model, with the structure and
-    infeasibility diagnosis of each one; `solver` is
-    the solver of the run's message, for the tools that solve the model. It
-    has no sub-agents or callbacks, and writes nothing to the session state: it
-    answers from what its messages tell it about the model and what its tools
-    read.
+    infeasibility diagnosis of each one; `solve_with_changes` changes one of
+    them, solves it with `solver`, the solver of the run's message, and saves
+    the result as a new version the other tools read. It has no sub-agents or
+    callbacks, and writes nothing to the session state: it answers from what
+    its messages tell it about the model and what its tools read.
     """
     return Agent(
         name="root_agent",

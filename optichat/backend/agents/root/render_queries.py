@@ -172,6 +172,66 @@ def render_versions(
     return "\n".join(lines) + "\n"
 
 
+def render_created_version(
+    info: VersionInfo, parent_objective: float | None, warnings: Sequence[str]
+) -> str:
+    """The version solve_with_changes created, as Markdown: its name, its parent
+    and the changes as applied, the warnings about them, how solving ended and
+    its objective against the parent's objective `parent_objective`; for an
+    infeasible version, where to read why."""
+    name = _code(info.name)
+    parent = _code(info.parent or "")
+    lines = [f"## New model version {name}", ""]
+    if info.changes:
+        lines.append(
+            f"Created from {parent} by these changes: "
+            f"{'; '.join(map(_change, info.changes))}."
+        )
+    else:
+        lines.append(f"Created from {parent} without changes.")
+    lines.append("")
+    if warnings:
+        lines += ["Warnings:", *(f"- {warning}" for warning in warnings), ""]
+    objective = info.objective_value
+    outcome = f"Solver result: {info.status}."
+    if objective is None:
+        before = (
+            f"the parent {parent} has none either"
+            if parent_objective is None
+            else f"the parent {parent}: {_number(parent_objective)}"
+        )
+        outcome += f" It has no solution, so it has no objective value ({before})."
+        if is_infeasible(info.status):
+            outcome += (
+                " To see why, call get_infeasibility_diagnosis with version "
+                f'"{info.name}".'
+            )
+    elif parent_objective is None:
+        outcome += (
+            f" Objective value: {_number(objective)} (the parent {parent} has no "
+            "objective value, so there is no change to compare)."
+        )
+    else:
+        delta = objective - parent_objective
+        change = f"{'+' if delta >= 0 else ''}{_number(delta)}"
+        if parent_objective == 0:
+            change += "; no relative change, the parent's objective is 0"
+        else:
+            relative = delta / abs(parent_objective) * 100
+            shown = f"{relative:+,.0f}" if abs(relative) >= 1000 else f"{relative:+.3g}"
+            change += f", {shown}%"
+        outcome += (
+            f" Objective value: {_number(objective)} (the parent {parent}: "
+            f"{_number(parent_objective)}; change: {change})."
+        )
+    lines += [
+        outcome,
+        "",
+        f'Read it with the other tools by passing version "{info.name}".',
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def _change(change: ModelChange) -> str:
     """One change that created a version, naming its entry as the read tools
     do (e.g. `x[wheat]`)."""
