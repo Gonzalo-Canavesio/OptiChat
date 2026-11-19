@@ -13,7 +13,7 @@ from google.genai import types
 from optichat.backend.agents.illustrator.model_description import ModelDescription
 from optichat.backend.agents.root.agent import create_root_agent
 from optichat.backend.agents.root.prompt import build_initial_summary_request
-from optichat.backend.agents.root.tools import ChatStructure
+from optichat.backend.agents.root.tools import ChatVersions
 from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import APP_NAME, USER_ID, ChatStore
 from optichat.backend.initialization import InitializedModel
@@ -68,16 +68,16 @@ class ReplyError(Exception):
 
 
 def get_root_agent(
-    profile: ProfileConfig, structure: ChatStructure, solver: Solver
+    profile: ProfileConfig, versions: ChatVersions, solver: Solver
 ) -> BaseAgent:
-    """The root agent of `profile`, with the tools that read `structure` and solve
-    with `solver`, built for each run.
+    """The root agent of `profile`, with the tools that read any of `versions`
+    and solve with `solver`, built for each run.
 
     Not cached: building it takes a fraction of a millisecond, and it reads the
     profile's connection (API key) then, so an edited connection applies to the
     next run.
     """
-    return create_root_agent(profile, structure, solver)
+    return create_root_agent(profile, versions, solver)
 
 
 async def write_first_message(
@@ -137,19 +137,19 @@ async def _run_root_agent(
     when it ends without visible text. An error the agent recovered from in a
     later event does not fail the run.
 
-    The agent's tools read the structure of the chat's base version and solve
-    with `solver`.
+    The agent's tools read any version of the chat's model (the base version and
+    those created from it) and solve with `solver`.
     """
     session = await store.get_session(chat_id)
     if session is None:
         return "the chat has no session"
-    structure = ChatStructure(
+    versions = ChatVersions(
         store.model_objects_dir(chat_id),
         ChatState.from_state(session.state).base_version,
     )
     runner = Runner(
         app_name=APP_NAME,
-        agent=get_root_agent(profile, structure, solver),
+        agent=get_root_agent(profile, versions, solver),
         session_service=store.sessions,
     )
     content = types.Content(role="user", parts=[types.Part(text=text)])

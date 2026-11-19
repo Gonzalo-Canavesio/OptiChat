@@ -10,12 +10,20 @@ from optichat.backend.agents.root.render_queries import (
     render_diagnosis,
     render_error,
     render_query_result,
+    render_read_version,
+    render_versions,
 )
 from optichat.modeling import queries
 from optichat.modeling.diagnosis import Diagnosis
-from optichat.modeling.persistence import load_diagnosis, load_structure
+from optichat.modeling.persistence import (
+    list_versions,
+    load_diagnosis,
+    load_structure,
+    load_version_info,
+)
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import Label, ModelStructure
+from optichat.modeling.versions import VersionInfo
 
 logger = logging.getLogger(__name__)
 
@@ -106,18 +114,107 @@ class ChatStructure:
             )
 
 
+class ChatVersions:
+    """The versions of a chat's model, for one run: the base version, saved when
+    the model file was loaded, and those created from it (v1, v2, ...).
+
+    Each version's ChatStructure is made the first time it is read and then kept,
+    so a version is read from disk at most once per run. The base version is
+    always known (a chat created before versions had no version.json for it);
+    any other name only once its version.json exists, which is the last file
+    written for a version. A name that is not a version yet is never remembered,
+    so a version created later in the same run can be read.
+    """
+
+    def __init__(self, model_objects_dir: Path, base_version: str):
+        self._model_objects_dir = model_objects_dir
+        self._base_version = base_version
+        self._lock = threading.Lock()
+        self._structures: dict[str, ChatStructure] = {}
+
+    @property
+    def base_version(self) -> str:
+        return self._base_version
+
+    def structure(self, version: str) -> ChatStructure | None:
+        """The structure of `version`; None if the chat has no such version."""
+        with self._lock:
+            known = self._structures.get(version)
+        if known is not None:
+            return known
+        if version != self._base_version and not self._is_version(version):
+            return None
+        with self._lock:
+            return self._structures.setdefault(
+                version, ChatStructure(self._model_objects_dir, version)
+            )
+
+    def infos(self) -> list[VersionInfo | str]:
+        """Every version, oldest first: its saved info, or only its name for a
+        base version without version.json. Raise OSError or ValueError if they
+        cannot be read."""
+        infos = list_versions(self._model_objects_dir)
+        if any(info.name == self._base_version for info in infos):
+            return list(infos)
+        return [self._base_version, *infos]
+
+    def names(self) -> list[str]:
+        """The names of every version, oldest first (see `infos`)."""
+        return [i if isinstance(i, str) else i.name for i in self.infos()]
+
+    def _is_version(self, version: str) -> bool:
+        try:
+            load_version_info(self._model_objects_dir, version)
+        except (OSError, ValueError):
+            return False
+        return True
+
+
 def model_tools(
-    structure: ChatStructure, solver: Solver
+    versions: ChatVersions, solver: Solver
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
-    """The tools `list_components`, `get_component`, `get_parameter_effects`,
-    `check_scenarios` and `get_infeasibility_diagnosis` over `structure`.
+    """The tools `list_versions` and, over any of `versions`, `list_components`,
+    `get_component`, `get_parameter_effects`, `check_scenarios` and
+    `get_infeasibility_diagnosis`.
+
+    Each read tool takes an optional `version`; without it, it reads the chat's
+    only version, and asks for one when the chat has several (S1).
 
     `solver` is the solver of the run's message, kept for the tools that solve
     the model (none yet): each message brings its own, so it is never stored.
     """
 
+    async def list_versions() -> ToolResult:
+        """Lists the versions of the chat's model, oldest first, as Markdown
+        text.
+
+        The chat starts with one version, named after the model file; each
+        later version (v1, v2, ...) was created from another one (its parent) by
+        changing the model and solving it again. For each version the text gives
+        its name, its parent and the changes that created it, how solving it
+        ended and its objective value. Pass a version's name as `version` to the
+        other tools to read it.
+        """
+        try:
+            infos = await asyncio.to_thread(versions.infos)
+            base = versions.structure(versions.base_version)
+            base_model = None if base is None else await asyncio.to_thread(base.get)
+            return {
+                "result": render_versions(
+                    infos, None if isinstance(base_model, str) else base_model
+                )
+            }
+        except (OSError, ValueError) as e:
+            logger.warning("The versions of the chat could not be read: %s", e)
+            return _error(_VERSIONS_UNREADABLE)
+        except Exception:
+            logger.exception("The tool list_versions failed")
+            return _error(
+                "The tool list_versions failed unexpectedly; try another question."
+            )
+
     async def list_components(
-        kind: str = "", pattern: str = "", offset: int = 0
+        kind: str = "", pattern: str = "", offset: int = 0, version: str = ""
     ) -> ToolResult:
         """Lists the model's components, without their values, as Markdown text.
 
@@ -135,9 +232,13 @@ def model_tools(
                 text, ignoring case (e.g. "demand"). Empty for every component.
             offset: Position of the first component to return, 0 for the first
                 page.
+            version: The model version to read, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
         """
         return await _answer(
-            structure,
+            versions,
+            version,
             "list_components",
             lambda model: _list_components(model, kind, pattern, offset),
         )
@@ -148,6 +249,7 @@ def model_tools(
         offset: int = 0,
         sort_by: str = "",
         order: str = "",
+        version: str = "",
     ) -> ToolResult:
         """Reads one component of the model by its exact name, as Markdown text:
         its definition and its entries in a table (values of a parameter,
@@ -188,15 +290,22 @@ def model_tools(
                 (largest first) or "largest_magnitude" (largest absolute value
                 first, whatever its sign). Only with `sort_by`; empty for
                 ascending.
+            version: The model version to read, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
         """
         return await _answer(
-            structure,
+            versions,
+            version,
             "get_component",
             lambda model: _get_component(model, name, index, offset, sort_by, order),
         )
 
     async def get_parameter_effects(
-        name: str, index: list[str] | None = None, offset: int = 0
+        name: str,
+        index: list[str] | None = None,
+        offset: int = 0,
+        version: str = "",
     ) -> ToolResult:
         """Reads how one entry of a parameter affects the current solution, as
         Markdown text, from rates computed at the solution (the variables kept at
@@ -232,9 +341,13 @@ def model_tools(
                 parameter.
             offset: Position of the first constraint instance to list, 0 for the
                 first page.
+            version: The model version to read, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
         """
         return await _answer(
-            structure,
+            versions,
+            version,
             "get_parameter_effects",
             lambda model: _get_parameter_effects(model, name, index, offset),
         )
@@ -245,6 +358,7 @@ def model_tools(
         seed: int = queries.DEFAULT_SEED,
         distribution: str = "uniform",
         offset: int = 0,
+        version: str = "",
     ) -> ToolResult:
         """Checks the current solution against random scenarios in which several
         parameter entries change at once, as Markdown text, from rates computed
@@ -291,19 +405,25 @@ def model_tools(
                 it.
             offset: Position of the first violated instance to list, 0 for the
                 first page.
+            version: The model version to read, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
         """
         return await _answer(
-            structure,
+            versions,
+            version,
             "check_scenarios",
             lambda model: _check_scenarios(
                 model, changes, scenarios, seed, distribution, offset
             ),
         )
 
-    async def get_infeasibility_diagnosis(offset: int = 0) -> ToolResult:
-        """Reads why the model is infeasible, as Markdown text, from the
-        diagnosis computed when the model was loaded. It never solves the model
-        again and never changes it.
+    async def get_infeasibility_diagnosis(
+        offset: int = 0, version: str = ""
+    ) -> ToolResult:
+        """Reads why a version of the model is infeasible, as Markdown text,
+        from the diagnosis computed when that version was solved. It never
+        solves the model again and never changes it.
 
         For an infeasible model the text gives:
         - The outcome: the constraints can be relaxed to make the model feasible;
@@ -326,11 +446,17 @@ def model_tools(
         Args:
             offset: Position of the first violation and of the first IIS member
                 to return, 0 for the first page.
+            version: The model version to read, as `list_versions` gives it
+                (e.g. "v1"). Omit it when the chat has only one version; when it
+                has several, always give it.
         """
         page_offset = _integer(offset)
         if page_offset is None or page_offset < 0:
             return _error(f"offset must be an integer of at least 0, not {offset!r}.")
         try:
+            structure = await asyncio.to_thread(_version_structure, versions, version)
+            if isinstance(structure, dict):
+                return structure
             model = await asyncio.to_thread(structure.get)
             if isinstance(model, str):
                 return _error(model)
@@ -340,7 +466,8 @@ def model_tools(
                 if isinstance(diagnosis, str):
                     return _error(diagnosis)
             return {
-                "result": render_diagnosis(
+                "result": render_read_version(structure.version)
+                + render_diagnosis(
                     structure.version, model.solution.status, diagnosis, page_offset
                 )
             }
@@ -352,6 +479,7 @@ def model_tools(
             )
 
     return [
+        list_versions,
         list_components,
         get_component,
         get_parameter_effects,
@@ -360,18 +488,75 @@ def model_tools(
     ]
 
 
+_VERSIONS_UNREADABLE = (
+    "The versions of the chat's model could not be read, so which version to "
+    "read is not known."
+)
+
+
+_NAME_SHOWN = 80
+"""Most characters of an unknown version name an error repeats."""
+
+
+def _version_structure(
+    versions: ChatVersions, version: object
+) -> ChatStructure | ToolResult:
+    """The structure of the version a tool was asked to read, or the error to
+    answer: `version` empty means the chat's only version, and is an error when
+    the chat has several (no silent default, S1)."""
+    if not isinstance(version, str | None):
+        return _error(
+            f"version must be the name of a model version, as list_versions gives "
+            f"it, not {version!r}."
+        )
+    wanted = (version or "").strip()
+    if wanted:
+        structure = versions.structure(wanted)
+        if structure is not None:
+            return structure
+    try:
+        names = versions.names()
+    except (OSError, ValueError) as e:
+        logger.warning("The versions of the chat could not be read: %s", e)
+        return _error(_VERSIONS_UNREADABLE)
+    if wanted:
+        shown = wanted if len(wanted) <= _NAME_SHOWN else wanted[:_NAME_SHOWN] + "…"
+        return _error(f"The chat has no model version {shown!r}.", names)
+    if len(names) > 1:
+        return _error(
+            "The chat has several model versions: "
+            f"{', '.join(f'`{name}`' for name in names)}. Give the one the "
+            "question is about as `version`; when the conversation does not make "
+            "it clear, ask the user which one."
+        )
+    structure = versions.structure(names[0])
+    if structure is None:  # its version.json vanished meanwhile
+        return _error(f"The chat has no model version {names[0]!r}.", names)
+    return structure
+
+
 async def _answer(
-    structure: ChatStructure,
+    versions: ChatVersions,
+    version: object,
     tool: str,
     query: Callable[[ModelStructure], QueryResult],
 ) -> ToolResult:
-    """What the tool answers: the query's result as Markdown, or an error
-    message."""
+    """What the tool answers: the query's result on `version` as Markdown,
+    after the line naming that version, or an error message."""
     try:
+        structure = await asyncio.to_thread(_version_structure, versions, version)
+        if isinstance(structure, dict):
+            return structure
         model = await asyncio.to_thread(structure.get)
         if isinstance(model, str):
             return _error(model)
-        return {"result": render_query_result(query(model))}
+        result = query(model)
+        if isinstance(result, queries.QueryError):
+            return {"result": render_error(result)}
+        return {
+            "result": render_read_version(structure.version)
+            + render_query_result(result)
+        }
     except Exception:
         logger.exception("The tool %s failed", tool)
         return _error(f"The tool {tool} failed unexpectedly; try another question.")
@@ -619,5 +804,11 @@ def _integer(value: object) -> int | None:
     return None
 
 
-def _error(message: str) -> ToolResult:
-    return {"result": render_error(queries.QueryError(message=message))}
+def _error(message: str, similar_names: list[str] | None = None) -> ToolResult:
+    return {
+        "result": render_error(
+            queries.QueryError(
+                message=message, similar_names=tuple(similar_names or ())
+            )
+        )
+    }

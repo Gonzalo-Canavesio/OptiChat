@@ -5,6 +5,13 @@ from optichat.backend.agents.illustrator.render import (
     IMMUTABLE_NOTE,
     parameter_note,
 )
+from optichat.modeling.changes import (
+    BoundChange,
+    FixChange,
+    ModelChange,
+    ParameterChange,
+    UnfixChange,
+)
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.queries import (
     ACTIVE_TOLERANCE,
@@ -33,8 +40,9 @@ from optichat.modeling.queries import (
     VariableValues,
     ViolatedInstance,
 )
-from optichat.modeling.structure import ExpressionForm, Index, Label
+from optichat.modeling.structure import ExpressionForm, Index, Label, ModelStructure
 from optichat.modeling.termination import TerminationCondition, is_infeasible
+from optichat.modeling.versions import VersionInfo
 
 NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a
@@ -117,6 +125,70 @@ def render_error(error: QueryError) -> str:
     if error.similar_names:
         lines.append(f"Similar names: {', '.join(map(_code, error.similar_names))}.")
     return "\n".join(lines) + "\n"
+
+
+def render_read_version(version: str) -> str:
+    """The line that starts every read tool's result: the model version read."""
+    return f"Model version: {_code(version)}\n\n"
+
+
+def render_versions(
+    versions: Sequence[VersionInfo | str], base: ModelStructure | None
+) -> str:
+    """The versions of a chat's model, oldest first, as Markdown: each one's
+    name, parent, the changes that created it, solver result and objective. A
+    version given only by its name is the base version without version.json,
+    described from its structure `base` (None if it could not be read)."""
+    count = len(versions)
+    lines = [
+        "## Model versions",
+        "",
+        f"{count} version{'' if count == 1 else 's'}, oldest first.",
+        "",
+    ]
+    for version in versions:
+        if isinstance(version, str):
+            name, parent, changes = version, None, ()
+            status = None if base is None else base.solution.status
+            objective = None if base is None else base.solution.objective_value
+        else:
+            name, parent, changes = version.name, version.parent, version.changes
+            status, objective = version.status, version.objective_value
+        if parent is None:
+            origin = "the base version, loaded from the model file."
+        elif changes:
+            origin = (
+                f"created from {_code(parent)} by these changes: "
+                f"{'; '.join(map(_change, changes))}."
+            )
+        else:
+            origin = f"created from {_code(parent)} without changes."
+        if status is None:
+            outcome = "Solver result: unknown (its structure could not be read)."
+        else:
+            value = "none (no solution)" if objective is None else _number(objective)
+            outcome = f"Solver result: {status}. Objective value: {value}."
+        lines.append(f"- {_code(name)}: {origin} {outcome}")
+    return "\n".join(lines) + "\n"
+
+
+def _change(change: ModelChange) -> str:
+    """One change that created a version, naming its entry as the read tools
+    do (e.g. `x[wheat]`)."""
+    match change:
+        case ParameterChange():
+            entry = _code(_instance_name(change.parameter, change.index))
+            return f"{entry} set to {_number(change.value)}"
+        case BoundChange():
+            entry = _code(_instance_name(change.variable, change.index))
+            if change.value is None:
+                return f"{change.side} bound of {entry} removed"
+            return f"{change.side} bound of {entry} set to {_number(change.value)}"
+        case FixChange():
+            entry = _code(_instance_name(change.variable, change.index))
+            return f"{entry} fixed at {_number(change.value)}"
+        case UnfixChange():
+            return f"{_code(_instance_name(change.variable, change.index))} unfixed"
 
 
 def _component_list(result: ComponentList) -> str:
