@@ -200,11 +200,12 @@ def model_tools(
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
     """The tools `list_versions` and, over any of `versions`, `list_components`,
     `get_component`, `get_parameter_effects`, `check_scenarios`,
-    `get_infeasibility_diagnosis` and `solve_with_changes`, which creates a new
-    version the other tools then read in the same run.
+    `get_infeasibility_diagnosis`, `solve_with_changes`, which creates a new
+    version the other tools then read in the same run, and `compare_versions`.
 
-    Each of them takes an optional `version`; without it, it uses the chat's
-    only version, and asks for one when the chat has several (S1).
+    Each of them but `compare_versions` takes an optional `version`; without
+    it, it uses the chat's only version, and asks for one when the chat has
+    several (S1). `compare_versions` always needs both versions.
 
     `solver` is the solver of the run's message, the one `solve_with_changes`
     solves new versions with: each message brings its own, so it is never
@@ -583,6 +584,80 @@ def model_tools(
                 "The tool solve_with_changes failed unexpectedly; try another question."
             )
 
+    async def compare_versions(a: str, b: str, offset: int = 0) -> ToolResult:
+        """Compares two versions of the model, from `a` to `b`, as Markdown text.
+        It never solves or changes them.
+
+        The text names both versions and gives:
+        - The objective of each version, how solving it ended, and the change
+          from `a` to `b` (absolute and relative).
+        - What differs in the data: the parameter entries whose value differs
+          (or that only one version stores), and the variable instances whose
+          bounds or fixing differ.
+        - What differs in the solution: the variable values that changed
+          (largest change first; tiny changes are left out) and the constraint
+          instances that became binding in `b` or stopped being binding there.
+          When a version has no solution (e.g. infeasible) the text says so and
+          compares only the data.
+        Each list shows at most 50 entries per call: when the text says a list
+        is cut and gives the next page's offset, call again with it.
+
+        Use it to explain what a change did (compare a version with its parent,
+        as `list_versions` gives it) and for why-not questions: after
+        `solve_with_changes` fixes the variable at the value the user asks
+        about, compare its parent (`a`) with the new version (`b`) to show what
+        that choice costs and what else changes.
+
+        Args:
+            a: The version to compare from, as `list_versions` gives it (e.g.
+                "diet"). Always required: deduce it from the conversation, and
+                when it is not clear, ask the user.
+            b: The version to compare with, as `a` (e.g. "v1"); a different
+                version from `a`.
+            offset: Position of the first entry of every list to return, 0 for
+                the first page.
+        """
+        page_offset = _integer(offset)
+        if page_offset is None or page_offset < 0:
+            return _error(f"offset must be an integer of at least 0, not {offset!r}.")
+        for side, name in (("a", a), ("b", b)):
+            if not isinstance(name, str) or not name.strip():
+                return _error(
+                    f"{side} must be the name of a model version, as list_versions "
+                    f"gives it, not {name!r}: compare_versions needs both versions. "
+                    "When the conversation does not make one clear, ask the user."
+                )
+        if a.strip() == b.strip():
+            return _error(
+                f"a and b are the same model version {a.strip()!r}: give two "
+                "different versions to compare."
+            )
+        try:
+            models: list[ModelStructure] = []
+            names: list[str] = []
+            for name in (a, b):
+                structure = await asyncio.to_thread(_version_structure, versions, name)
+                if isinstance(structure, dict):
+                    return structure
+                model = await asyncio.to_thread(structure.get)
+                if isinstance(model, str):
+                    return _error(model)
+                models.append(model)
+                names.append(structure.version)
+            result = queries.compare_versions(
+                models[0],
+                models[1],
+                a_name=names[0],
+                b_name=names[1],
+                offset=page_offset,
+            )
+            return {"result": render_query_result(result)}
+        except Exception:
+            logger.exception("The tool compare_versions failed")
+            return _error(
+                "The tool compare_versions failed unexpectedly; try another question."
+            )
+
     return [
         list_versions,
         list_components,
@@ -591,6 +666,7 @@ def model_tools(
         check_scenarios,
         get_infeasibility_diagnosis,
         solve_with_changes,
+        compare_versions,
     ]
 
 

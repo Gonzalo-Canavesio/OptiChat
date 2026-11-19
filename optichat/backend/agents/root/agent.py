@@ -17,7 +17,9 @@ def create_root_agent(
     read `versions`: the versions of the chat's model, with the structure and
     infeasibility diagnosis of each one; `solve_with_changes` changes one of
     them, solves it with `solver`, the solver of the run's message, and saves
-    the result as a new version the other tools read. It has no sub-agents or
+    the result as a new version the other tools read; `compare_versions`
+    compares two of them (objective, data, values, binding constraints). It
+    has no sub-agents or
     callbacks, and writes nothing to the session state: it answers from what
     its messages tell it about the model and what its tools read.
     """

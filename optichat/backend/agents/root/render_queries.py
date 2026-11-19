@@ -16,7 +16,9 @@ from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.queries import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
+    VALUE_TOLERANCE,
     AliasInfo,
+    BindingChange,
     ChangeApplied,
     ComponentList,
     ComponentSummary,
@@ -25,8 +27,10 @@ from optichat.modeling.queries import (
     ExpressionValues,
     Headroom,
     IndexedSetValues,
+    ListPage,
     NoDualsReason,
     ObjectiveInfo,
+    ParameterDifference,
     ParameterEffects,
     ParameterUse,
     ParameterValues,
@@ -36,12 +40,20 @@ from optichat.modeling.queries import (
     SortApplied,
     SortKey,
     SortOrder,
+    ValueChange,
     ValueSummary,
+    VariableDifference,
+    VariableState,
     VariableValues,
+    VersionComparison,
     ViolatedInstance,
 )
 from optichat.modeling.structure import ExpressionForm, Index, Label, ModelStructure
-from optichat.modeling.termination import TerminationCondition, is_infeasible
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    is_infeasible,
+)
 from optichat.modeling.versions import VersionInfo
 
 NO_VALUE = "no value"
@@ -85,6 +97,7 @@ QueryResult = (
     | ObjectiveInfo
     | ParameterEffects
     | ScenarioCheck
+    | VersionComparison
     | QueryError
 )
 
@@ -116,6 +129,8 @@ def render_query_result(result: QueryResult) -> str:
             text = _parameter_effects(result)
         case ScenarioCheck():
             text = _scenario_check(result)
+        case VersionComparison():
+            text = _version_comparison(result)
     return text + "\n"
 
 
@@ -217,9 +232,7 @@ def render_created_version(
         if parent_objective == 0:
             change += "; no relative change, the parent's objective is 0"
         else:
-            relative = delta / abs(parent_objective) * 100
-            shown = f"{relative:+,.0f}" if abs(relative) >= 1000 else f"{relative:+.3g}"
-            change += f", {shown}%"
+            change += f", {_percent(delta / abs(parent_objective))}"
         outcome += (
             f" Objective value: {_number(objective)} (the parent {parent}: "
             f"{_number(parent_objective)}; change: {change})."
@@ -230,6 +243,186 @@ def render_created_version(
         f'Read it with the other tools by passing version "{info.name}".',
     ]
     return "\n".join(lines) + "\n"
+
+
+def _percent(relative: float) -> str:
+    """A relative change (0.25 for +25%) as a signed percentage."""
+    percent = relative * 100
+    shown = f"{percent:+,.0f}" if abs(percent) >= 1000 else f"{percent:+.3g}"
+    return f"{shown}%"
+
+
+def _version_comparison(result: VersionComparison) -> str:
+    a, b = _code(result.a), _code(result.b)
+    objective = result.objective
+    sides = []
+    for name, value, status in (
+        (a, objective.a_value, objective.a_status),
+        (b, objective.b_value, objective.b_status),
+    ):
+        shown = "no value" if value is None else _number(value)
+        sides.append(f"{name} {shown} ({status})")
+    if objective.change is None:
+        change = "none (a version has no objective value)"
+    else:
+        delta = objective.change
+        change = f"{'+' if delta >= 0 else ''}{_number(delta)}"
+        if objective.relative_change is None:
+            change += f"; no relative change, {a}'s objective is 0"
+        else:
+            change += f", {_percent(objective.relative_change)}"
+    lines = [
+        f"## Comparison of model versions {a} and {b}",
+        "",
+        f"From {a} to {b}: each change is the value in {b} minus the value in {a}.",
+        "",
+        f"Objective ({objective.sense}): {'; '.join(sides)}; change: {change}.",
+    ]
+    lines += _comparison_list(
+        "Parameter entries that differ",
+        result.parameters,
+        ("entry", a, b),
+        _parameter_difference,
+    )
+    lines += _comparison_list(
+        "Variable bounds and fixings that differ",
+        result.variable_data,
+        ("entry", a, b),
+        _variable_difference,
+    )
+    if not result.solutions_compared:
+        sides_status: tuple[tuple[str, TerminationCondition], ...] = (
+            (result.a, objective.a_status),
+            (result.b, objective.b_status),
+        )
+        for name, status in sides_status:
+            if has_solution(status):
+                continue
+            text = (
+                f"{_code(name)} has no solution (solver result: {status}), so only "
+                "the data is compared: no variable values or binding constraints."
+            )
+            if is_infeasible(status):
+                text += (
+                    " To see why it is infeasible, call get_infeasibility_diagnosis "
+                    f'with version "{name}".'
+                )
+            lines += ["", text]
+        return "\n".join(lines)
+    lines += _comparison_list(
+        "Variable values that changed",
+        result.values,
+        ("entry", a, b, "change"),
+        _value_change,
+        note=(
+            "Largest absolute change first; changes of at most "
+            f"{VALUE_TOLERANCE:g} (relative to the value's size, at least 1) are "
+            "not listed."
+        ),
+    )
+    binding = (
+        f"Binding: at one of its bounds (slack within {ACTIVE_TOLERANCE:g} of it, "
+        "relative to the bound's size, at least 1), as `active` in the read tools."
+    )
+    slack_headers = ("entry", f"slack in {a}", f"slack in {b}")
+    lines += _comparison_list(
+        f"Constraint instances that became binding in {b}",
+        result.became_binding,
+        slack_headers,
+        _binding_change,
+        note=binding,
+    )
+    lines += _comparison_list(
+        f"Constraint instances that stopped being binding in {b}",
+        result.stopped_binding,
+        slack_headers,
+        _binding_change,
+        note=binding,
+    )
+    return "\n".join(lines)
+
+
+def _comparison_list[T](
+    title: str,
+    page: ListPage[T],
+    headers: tuple[str, ...],
+    row_of: Callable[[T], list[str]],
+    note: str = "",
+) -> list[str]:
+    """A section of a comparison: its paging, `note` when it lists something,
+    and the table of its page."""
+    shown = len(page.items)
+    total, offset = page.total, page.offset
+    if total == 0:
+        paging = "None."
+    elif shown == 0:
+        paging = (
+            f"None shown: offset={offset} is past the end of the {total:,} "
+            f"(offsets 0 to {total - 1:,})."
+        )
+    elif offset == 0 and page.next_offset is None:
+        paging = f"All {total:,}:"
+    else:
+        paging = f"Showing {offset + 1:,}-{offset + shown:,} of {total:,}"
+        if page.next_offset is not None:
+            paging += f"; the list is cut, next page: offset={page.next_offset}."
+        else:
+            paging += "; this is the last page."
+    lines = ["", f"### {title}", "", paging]
+    if note and total:
+        lines += ["", note]
+    if shown:
+        lines += ["", _table(headers, [row_of(item) for item in page.items])]
+    return lines
+
+
+def _parameter_difference(difference: ParameterDifference) -> list[str]:
+    def side(value: Label | tuple[Label, ...] | None, stored: bool) -> str:
+        return _value(value) if stored else f"{_value(value)} (not stored)"
+
+    return [
+        _code(_instance_name(difference.parameter, difference.index)),
+        side(difference.a_value, difference.a_stored),
+        side(difference.b_value, difference.b_stored),
+    ]
+
+
+def _variable_state(state: VariableState | None) -> str:
+    if state is None:
+        return "no such instance"
+    parts = [
+        "no lower" if state.lower is None else f"lower {_number(state.lower)}",
+        "no upper" if state.upper is None else f"upper {_number(state.upper)}",
+    ]
+    if state.fixed:
+        value = state.fixed_value  # None: no solution, so no value stored
+        parts.append("fixed" if value is None else f"fixed at {_number(value)}")
+    return ", ".join(parts)
+
+
+def _variable_difference(difference: VariableDifference) -> list[str]:
+    return [
+        _code(_instance_name(difference.variable, difference.index)),
+        _variable_state(difference.a),
+        _variable_state(difference.b),
+    ]
+
+
+def _value_change(change: ValueChange) -> list[str]:
+    return [
+        _code(_instance_name(change.variable, change.index)),
+        _number(change.a_value),
+        _number(change.b_value),
+        _number(change.change),
+    ]
+
+
+def _binding_change(change: BindingChange) -> list[str]:
+    return [
+        _code(_instance_name(change.constraint, change.index)),
+        _optional_number(change.a_slack),
+        _optional_number(change.b_slack),
+    ]
 
 
 def _change(change: ModelChange) -> str:
