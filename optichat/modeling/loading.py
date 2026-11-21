@@ -58,9 +58,6 @@ class LoadedModel:
 
     modeling_language: str
     """The name of the language it is written in (ModelingLanguage.name)."""
-    info: dict[str, Any]
-    """Its info, in the models_dictionary format (SolvedModel.extract). Legacy:
-    see the `extract` docstring in modeling/base.py."""
     structure: ModelStructure
     """Its content, independent of its modeling language."""
     diagnosis: Diagnosis | None
@@ -202,13 +199,11 @@ def _load_model_file_in_process(
     it."""
     _, model = _run_model_file(model_path)
     solved = solve(model, solver)
-    info = solved.extract()
     saved = save_solved_version(
         solved, solver, directory, base_version(model_path), parent=None, changes=()
     )
     return LoadedModel(
         modeling_language=solved.language.name,
-        info=info,
         structure=saved.structure,
         diagnosis=saved.diagnosis,
     )

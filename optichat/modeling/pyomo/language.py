@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import cloudpickle
 import pyomo.environ as pyo
@@ -10,7 +9,6 @@ from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.pyomo import diagnosis, duals
 from optichat.modeling.pyomo.changes import apply_changes as apply_model_changes
-from optichat.modeling.pyomo.extractor import extract_model_info
 from optichat.modeling.pyomo.solver import make_solver, to_termination_condition
 from optichat.modeling.pyomo.structure import model_structure
 from optichat.modeling.solvers import Solver
@@ -36,11 +34,6 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
         if reads_duals:
             duals.collect(model, solver, pyomo_solver, has_solution(condition))
         return condition
-
-    def extract(
-        self, model: pyo.ConcreteModel, termination_condition: TerminationCondition
-    ) -> dict[str, Any]:
-        return extract_model_info(model, termination_condition)
 
     def structure(
         self, model: pyo.ConcreteModel, termination_condition: TerminationCondition

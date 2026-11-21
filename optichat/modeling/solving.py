@@ -24,15 +24,6 @@ class SolvedModel:
         (ModelingLanguage.structure)."""
         return self.language.structure(self.model, self.termination_condition)
 
-    def extract(self) -> dict[str, Any]:
-        """The model's info in the models_dictionary format
-        (ModelingLanguage.extract).
-
-        Legacy: only the old backend reads this format; see the `extract`
-        docstring in base.py for when it goes away.
-        """
-        return self.language.extract(self.model, self.termination_condition)
-
 
 def solve(model: Any, solver: Solver, time_limit: float | None = None) -> SolvedModel:
     """Solve the model with `solver`, in the language it is written in.

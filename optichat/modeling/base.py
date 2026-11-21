@@ -66,26 +66,6 @@ class ModelingLanguage[M](ABC):
         """
 
     @abstractmethod
-    def extract(
-        self, model: M, termination_condition: TerminationCondition
-    ) -> dict[str, Any]:
-        """The components of the model, keyed by name, in the models_dictionary format.
-
-        One entry per set, parameter, variable and constraint (indexed components
-        get one per index, named like 'x[a,b]') and an 'obj' entry with the
-        objective's sense, value and solution status.
-
-        Legacy: only the old backend reads this format (the expert's tools, the
-        what-if shortcuts, the infeasibility diagnosis, the saved model data).
-        `structure` replaces it; remove this method and its implementations once
-        they read ModelStructure, after moving to it what only this format has
-        today (per-instance duals, binding status, GAMS equation activity and
-        bounds). Fixes made in `structure` are not here: sparse Pyomo Params
-        still list their indexes without a value. Saving and restoring the model
-        do not use it.
-        """
-
-    @abstractmethod
     def structure(
         self, model: M, termination_condition: TerminationCondition
     ) -> ModelStructure:

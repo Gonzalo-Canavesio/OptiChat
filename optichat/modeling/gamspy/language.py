@@ -3,7 +3,6 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import gamspy as gp
 from pydantic import TypeAdapter
@@ -13,7 +12,6 @@ from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.gamspy.changes import apply_changes as apply_model_changes
 from optichat.modeling.gamspy.diagnosis import elastic_model, gurobi_iis
-from optichat.modeling.gamspy.extractor import extract_gamspy_model_info
 from optichat.modeling.gamspy.solver import solve_gamspy_model
 from optichat.modeling.gamspy.structure import model_structure
 from optichat.modeling.model_file import run_model_file
@@ -77,11 +75,6 @@ class GAMSPy(ModelingLanguage[gp.Model]):
         self, model: gp.Model, solver: Solver, time_limit: float | None = None
     ) -> TerminationCondition:
         return solve_gamspy_model(model, solver, time_limit=time_limit)
-
-    def extract(
-        self, model: gp.Model, termination_condition: TerminationCondition
-    ) -> dict[str, Any]:
-        return extract_gamspy_model_info(model, termination_condition)
 
     def structure(
         self, model: gp.Model, termination_condition: TerminationCondition
