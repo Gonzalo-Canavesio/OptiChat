@@ -1,13 +1,12 @@
 """What AMPL needs to know about solvers: their AMPL names, running a solve and
 reading how it ended."""
 
+import contextlib
+
 from amplpy import AMPL, modules
 
 from optichat.modeling.solvers import Solver
 from optichat.modeling.termination import TerminationCondition
-
-# Put the AMPL and solver executables of the installed amplpy modules on PATH
-modules.load()
 
 # Solver -> AMPL solver name (an amplpy solver module)
 AMPL_SOLVERS: dict[Solver, str] = {
@@ -31,6 +30,14 @@ def solver_name(solver: Solver) -> str:
     return AMPL_SOLVERS[solver]
 
 
+def solver_executable(solver: Solver) -> str:
+    """The full path of the solver's amplpy module driver, so that another
+    executable of that name earlier on PATH (see optichat/modeling/ampl/__init__)
+    is not run instead; its AMPL name if the module is not installed."""
+    name = solver_name(solver)
+    return modules.find(name) or name
+
+
 def solve_ampl_model(
     model: AMPL, solver: Solver, time_limit: float | None = None
 ) -> TerminationCondition:
@@ -46,14 +53,18 @@ def solve_ampl_model(
     if time_limit is not None:
         options = f"{options} lim:time={time_limit:g}".strip()
     try:
-        model.solve(solver=name, verbose=False, **{option: options})
+        model.solve(
+            solver=solver_executable(solver), verbose=False, **{option: options}
+        )
     except Exception as e:
         raise RuntimeError(
             f"The solver '{solver.display_name}' could not solve the AMPL model: {e}"
         ) from e
     finally:
-        # amplpy keeps the options solve was given
-        model.option[option] = model_options
+        # amplpy keeps the options solve was given. Restoring them must not hide
+        # why solve failed (e.g. a dead AMPL process)
+        with contextlib.suppress(Exception):
+            model.option[option] = model_options
     code = model.solve_result_num
     if code >= FAILURE:
         message = (model.get_value("solve_message") or "").strip()
