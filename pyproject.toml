@@ -6,6 +6,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.22.1",
+    "ampl-module-base>=20261111",
+    "ampl-module-cbc>=20251121",
+    "ampl-module-cplex>=20261029",
+    "ampl-module-gurobi>=20261029",
+    "ampl-module-highs>=20261029",
+    "amplpy>=0.18.1",
     "cloudpickle>=3.1.2",
     "fastapi>=0.136.1",
     "gamspy>=1.30.0",
@@ -58,3 +64,15 @@ addopts = "-n auto"
 
 [tool.setuptools]
 packages = ["optichat"]
+
+[[tool.uv.index]]
+name = "ampl"
+url = "https://pypi.ampl.com"
+explicit = true
+
+[tool.uv.sources]
+ampl_module_base = { index = "ampl" }
+ampl_module_highs = { index = "ampl" }
+ampl_module_cbc = { index = "ampl" }
+ampl_module_gurobi = { index = "ampl" }
+ampl_module_cplex = { index = "ampl" }

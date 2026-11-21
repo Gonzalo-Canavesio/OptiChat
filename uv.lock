@@ -203,6 +203,119 @@ wheels = [
 ]
 
 [[package]]
+name = "ampl-module-base"
+version = "20261111"
+source = { registry = "https://pypi.ampl.com/" }
+wheels = [
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-base/ampl_module_base-20261111-py3-none-macosx_10_9_universal2.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-base/ampl_module_base-20261111-py3-none-macosx_10_9_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-base/ampl_module_base-20261111-py3-none-manylinux2010_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-base/ampl_module_base-20261111-py3-none-manylinux2014_aarch64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-base/ampl_module_base-20261111-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "ampl-module-cbc"
+version = "20251121"
+source = { registry = "https://pypi.ampl.com/" }
+wheels = [
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cbc/ampl_module_cbc-20251121-py3-none-macosx_10_9_universal2.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cbc/ampl_module_cbc-20251121-py3-none-macosx_10_9_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cbc/ampl_module_cbc-20251121-py3-none-manylinux2010_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cbc/ampl_module_cbc-20251121-py3-none-manylinux2014_aarch64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cbc/ampl_module_cbc-20251121-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "ampl-module-cplex"
+version = "20261029"
+source = { registry = "https://pypi.ampl.com/" }
+wheels = [
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cplex/ampl_module_cplex-20261029-py3-none-macosx_10_9_universal2.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cplex/ampl_module_cplex-20261029-py3-none-macosx_10_9_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cplex/ampl_module_cplex-20261029-py3-none-manylinux2010_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cplex/ampl_module_cplex-20261029-py3-none-manylinux2014_aarch64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-cplex/ampl_module_cplex-20261029-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "ampl-module-gurobi"
+version = "20261029"
+source = { registry = "https://pypi.ampl.com/" }
+wheels = [
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-gurobi/ampl_module_gurobi-20261029-py3-none-macosx_10_9_universal2.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-gurobi/ampl_module_gurobi-20261029-py3-none-macosx_10_9_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-gurobi/ampl_module_gurobi-20261029-py3-none-manylinux2010_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-gurobi/ampl_module_gurobi-20261029-py3-none-manylinux2014_aarch64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-gurobi/ampl_module_gurobi-20261029-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "ampl-module-highs"
+version = "20261029"
+source = { registry = "https://pypi.ampl.com/" }
+wheels = [
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-highs/ampl_module_highs-20261029-py3-none-macosx_10_9_universal2.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-highs/ampl_module_highs-20261029-py3-none-macosx_10_9_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-highs/ampl_module_highs-20261029-py3-none-manylinux2010_x86_64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-highs/ampl_module_highs-20261029-py3-none-manylinux2014_aarch64.whl" },
+    { url = "https://portal.ampl.com/dl/pypi/ampl-module-highs/ampl_module_highs-20261029-py3-none-win_amd64.whl" },
+]
+
+[[package]]
+name = "amplpy"
+version = "0.18.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "ampltools" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0e/4b/773624c18755f517ff6ced0111269ffb8de629321e0833a15250871ab75f/amplpy-0.18.1.tar.gz", hash = "sha256:5c3520f38a487c0a1ed3f4f4baaf1f3453621cbbd488def6488918934d943d96", size = 1721072, upload-time = "2026-11-11T21:42:38.449Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/03/fda0c8729e96c192fa8aad362aee2005bfa48301bf337cd2b06c55a9a75c/amplpy-0.18.1-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:a14067e98f0a3c3ae7e5b307f3d8b1efaee289d60000e3c56131bd8b0c1f589b", size = 1139021, upload-time = "2026-11-11T21:41:53.84Z" },
+    { url = "https://files.pythonhosted.org/packages/62/40/4da57062c1b9e8246b89b2d43c6157ec2aa21f4363769275b0f6c2c9cdf8/amplpy-0.18.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:dbd3da8a1ad4c5169b84d9c78b9be3889079dd9eae0f446cf7daa45d786509be", size = 851514, upload-time = "2026-11-11T21:41:55.532Z" },
+    { url = "https://files.pythonhosted.org/packages/73/b4/9b30e98719f5719e5eb129a713517f83768069138d145a88dc3ace7f3fa1/amplpy-0.18.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:998305a8b26e30990760e7f899351c873d789d8340873149cb4ce022039fffe5", size = 2383855, upload-time = "2026-11-11T21:41:56.855Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/67/a9ef4626d9f2d7059b0f6ca56c94a6c26e4f82dd9166be4ffe420f6efd11/amplpy-0.18.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2a77e7dcca568a2cda08a35e0731d8d11f50322ce75a60a123b8a25d210d7c40", size = 2449226, upload-time = "2026-11-11T21:41:58.297Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/3f/eb744c652596b2daedd812f58c2f14c49d2fdd4b396659fa2c24a9e07e69/amplpy-0.18.1-cp312-cp312-win_amd64.whl", hash = "sha256:72d4be3e9a91585ac4fa554b181d868b9fc407b12f083c3b1f24f72c172003ad", size = 1542462, upload-time = "2026-11-11T21:41:59.728Z" },
+    { url = "https://files.pythonhosted.org/packages/39/03/58ea0de047d7fdf036a2e3fe0d721defc9a6fe3fefb42ff57674bf542223/amplpy-0.18.1-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:70b8c88186f35258b27ef2b7a5e47b537101de5544ad734de745a1aa97de339e", size = 1137224, upload-time = "2026-11-11T21:42:01.466Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/98/f8b77a766e3c24546c491834f639ef7ef7cba2d8c23ee45d868bf3c37f5e/amplpy-0.18.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:4b91271f67a0542bf41e755f786f3b35dc118f93bd6b19f709bc5132c308ead6", size = 850635, upload-time = "2026-11-11T21:42:02.711Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/1b/ba7cfaef4ea065a4772291a1725ec952c65d1824cccc23aece736b26ceba/amplpy-0.18.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4f57153b2fbd3f955a46679dd97af162b747951672bc14bf6f3082df117fffc8", size = 2380558, upload-time = "2026-11-11T21:42:03.708Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/86/c04f61cbf41cf333bac23178f0f42e51529159151d1870280232ee1381bb/amplpy-0.18.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b97b073561722b4424aacad3a103768790d4d218887e84d9cd3c1871cb888bac", size = 2446320, upload-time = "2026-11-11T21:42:05.191Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/ae/430472436710e90f86aa3ab4759cf28ef7630a1269e9dc9c286ea209c481/amplpy-0.18.1-cp313-cp313-win_amd64.whl", hash = "sha256:3f24b97407cf4e95cee2c5dcf74e843503a5ea7603a06754a84346cd42dd9b62", size = 1543709, upload-time = "2026-11-11T21:42:06.316Z" },
+    { url = "https://files.pythonhosted.org/packages/80/62/fb43ab334bb910eca65937c7bdb293d3c5326d4de286d98eb3a4283cfc1b/amplpy-0.18.1-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:3edb04ce498dde536ebd7839f1725ec391ed1c83a40de98ca0a40e328592e235", size = 1140369, upload-time = "2026-11-11T21:42:07.569Z" },
+    { url = "https://files.pythonhosted.org/packages/82/8f/2033e4334f51963b5657812b85dc7088f86d593737dfd750f28d5c4d1d1c/amplpy-0.18.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:8095ebe1d29635671805bdbcb5c07be9c7b31de0ed4756429d721dfadd2fb613", size = 851490, upload-time = "2026-11-11T21:42:08.665Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/38/abaf9ade0f9c8997181c39d95ba487148a2ef93cdada06d2e6bc2db7439f/amplpy-0.18.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:630f04fad6a54b7da537c2a1c88bec4e9a01fc190ad1f83189d42617e3188149", size = 2371775, upload-time = "2026-11-11T21:42:10.093Z" },
+    { url = "https://files.pythonhosted.org/packages/73/7f/245101d383c108e6322205d595fc165e84e935769cd435f43f2857095502/amplpy-0.18.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a3e4f734837e304a56217b95ab0986fd862ea8f9d0b83b699f9e1047251da299", size = 2417337, upload-time = "2026-11-11T21:42:11.272Z" },
+    { url = "https://files.pythonhosted.org/packages/36/9b/f4e8af93fcf561e5250df90021cb2a9631802e2ad50ffcb66552bd44970a/amplpy-0.18.1-cp314-cp314-win_amd64.whl", hash = "sha256:702fae1211154c7417a16d9817c61513b87c6fcbe7538cc6f1bcec5da34e1e9c", size = 1575528, upload-time = "2026-11-11T21:42:12.552Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/ff/f98c8f8beadfbad0ddf9d0771ee6cbca3ab619d782cd4b8209355506009a/amplpy-0.18.1-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:706a87bf8a0ea14a9d0ba9bc548d5d18d85ac94aa2d9f9d1617d78a2b3f1daf9", size = 1180835, upload-time = "2026-11-11T21:42:13.974Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/07/e0f6bc136639aedb6344e6b120cfc479712f52f3704c1df97b50b723cf03/amplpy-0.18.1-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:d6f0c2e2ed50f0e2d77c6c59700b70f3bf15f2f9fce8b7c7781aa36f42303990", size = 870377, upload-time = "2026-11-11T21:42:15.204Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/a0/b3c0ba704fb85f87abb8453d6016c7b51565673f45f931cee00fc00a0165/amplpy-0.18.1-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:05ad6743895c4c08e66e001dc71327a704e535f4724c5a3fc9d7e5e2baacbcf2", size = 2540043, upload-time = "2026-11-11T21:42:16.434Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/b2/b38ba7faef79bdc7daa43f5a4225acf542d3988585e7d8b1e63e210c55be/amplpy-0.18.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9e0bbd708bcd36eb16cf0e5f6b9fbe5ce1e4612d03c62c1accad3abdb1a57aa5", size = 2476476, upload-time = "2026-11-11T21:42:17.868Z" },
+    { url = "https://files.pythonhosted.org/packages/96/60/c3cf90d2022f469795b77a1cf71ccd8c17ac910fa607f65ddd962c57859a/amplpy-0.18.1-cp314-cp314t-win_amd64.whl", hash = "sha256:e82fce6f7199f6567db5de871907139232d1b366921fd094a588a519c0e70c12", size = 1628561, upload-time = "2026-11-11T21:42:19.211Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/01/685c5d92f6b005d05c265f313bf30f7bc353f29a4849da2329cfb6227bd0/amplpy-0.18.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:14b077b7840dba7a0f3e795846f9367805fa0fa984b325cc6cd1382213f0aa5c", size = 1161393, upload-time = "2026-11-11T21:42:20.321Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/af/bb8d0f07411869276b03959bfdaed502b4f171393b0ecc3d654f465ac19c/amplpy-0.18.1-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:d86e127d84f61069c184e765c5ef2d10fc9d56750446b3530b1fe50018ffc867", size = 862564, upload-time = "2026-11-11T21:42:21.426Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/b7/29c86734ec3e9f90c8f305925d7e9e10859089b96a845d7366c3f5765275/amplpy-0.18.1-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4e896d3f641bbf9434e5ebd1ca49a3ec1188bc885a0ee29fe7569945ae4e6fe6", size = 2398241, upload-time = "2026-11-11T21:42:22.481Z" },
+    { url = "https://files.pythonhosted.org/packages/12/d6/a7f1770ba732b2d75dd32828a6073381f13f9a11786af12787f109b10296/amplpy-0.18.1-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ed38f4bb906c2c97139c5fac651409a4d976ec133d2b905d3b4e028d3a5bdd5a", size = 2453195, upload-time = "2026-11-11T21:42:23.818Z" },
+    { url = "https://files.pythonhosted.org/packages/07/51/f3c076e2e79cf60b77d8c0624d2dee37c76f216b186d3008c32bf5b37fe5/amplpy-0.18.1-cp315-cp315-win_amd64.whl", hash = "sha256:2e22ac8c951b7e8b5ee927824cd502bb8231d5332992b11b411225ddcc6ed5b6", size = 1580255, upload-time = "2026-11-11T21:42:24.999Z" },
+    { url = "https://files.pythonhosted.org/packages/30/6f/13ece124ab0396e940be935af7f5908d7999fc5b840ccabc5ebd89486e6a/amplpy-0.18.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:dd751d4aed17e8ed04b6696f9c829bfed928edeb1e395ac5be6cbc01db883de3", size = 1184542, upload-time = "2026-11-11T21:42:26.092Z" },
+    { url = "https://files.pythonhosted.org/packages/78/c7/d236bd331b40ddb4c3407272e936d6f702896bc94f29383d16b6cb0aed8b/amplpy-0.18.1-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:8cd43ddaf878ec73ac5610c9a68fe190aa3ee976ad5a519365985b79d2acf1e8", size = 870663, upload-time = "2026-11-11T21:42:27.287Z" },
+    { url = "https://files.pythonhosted.org/packages/28/91/f68f85457d5574fbeef718900ee03f2cbe3284e400e7f704a4542203eeaf/amplpy-0.18.1-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:95eca06ee12f9078628d32beadf1de27e8ef305e02f80d2651f8babef3d67586", size = 2551240, upload-time = "2026-11-11T21:42:28.498Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/32/be034846f95ee4c163c7b5f32c048b38c733b3c28c8d6a783fd8a3eb08da/amplpy-0.18.1-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9fcfb06a9fb0187f9fca3f36dd2f8c7b85f2bf6a5cd0437f4dad21c00dd1862d", size = 2543420, upload-time = "2026-11-11T21:42:29.848Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/37/6f62036ca1a231c39badfdf5bb7826774a0baf6e5e200fef87dc7f834785/amplpy-0.18.1-cp315-cp315t-win_amd64.whl", hash = "sha256:64a4e789377fe6b11e067e3757041ae7effad92ef1c6692929974f05b9944e73", size = 1631374, upload-time = "2026-11-11T21:42:31.102Z" },
+]
+
+[[package]]
+name = "ampltools"
+version = "0.7.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/64/d4/6ca9f6f6ab52197ef56fbf744cda5a779e38dd3954cd62bf974f3c4453ab/ampltools-0.7.5.tar.gz", hash = "sha256:df43fffd2d263a24fc95297bc56a62a6ab18248f86496b46eba2998fd1431af3", size = 15686, upload-time = "2024-02-27T11:35:36.679Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/29/cc/55c53175d3e4f1e199bef750f14cedad9f7a3f1fe39fb9a4ab824bed2cdc/ampltools-0.7.5-py3-none-any.whl", hash = "sha256:4998eca8343274cf405d006f9182f180e8b115fc7c761e5c0e0813ac8a6640a0", size = 18220, upload-time = "2024-02-27T11:35:34.297Z" },
+]
+
+[[package]]
 name = "annotated-doc"
 version = "0.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2055,6 +2168,12 @@ version = "0.2.1"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },
+    { name = "ampl-module-base" },
+    { name = "ampl-module-cbc" },
+    { name = "ampl-module-cplex" },
+    { name = "ampl-module-gurobi" },
+    { name = "ampl-module-highs" },
+    { name = "amplpy" },
     { name = "cloudpickle" },
     { name = "fastapi" },
     { name = "gamspy" },
@@ -2089,6 +2208,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
+    { name = "ampl-module-base", specifier = ">=20261111", index = "https://pypi.ampl.com/" },
+    { name = "ampl-module-cbc", specifier = ">=20251121", index = "https://pypi.ampl.com/" },
+    { name = "ampl-module-cplex", specifier = ">=20261029", index = "https://pypi.ampl.com/" },
+    { name = "ampl-module-gurobi", specifier = ">=20261029", index = "https://pypi.ampl.com/" },
+    { name = "ampl-module-highs", specifier = ">=20261029", index = "https://pypi.ampl.com/" },
+    { name = "amplpy", specifier = ">=0.18.1" },
     { name = "cloudpickle", specifier = ">=3.1.2" },
     { name = "fastapi", specifier = ">=0.136.1" },
     { name = "gamspy", specifier = ">=1.30.0" },

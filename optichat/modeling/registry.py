@@ -1,13 +1,14 @@
 from types import ModuleType
 from typing import Any
 
+from optichat.modeling.ampl.language import AMPL
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.gamspy.language import GAMSPy
 from optichat.modeling.pyomo.language import Pyomo
 
 # To support a new modeling language, add a package with its ModelingLanguage
 # subclass and list an instance here.
-LANGUAGES: list[ModelingLanguage[Any]] = [Pyomo(), GAMSPy()]
+LANGUAGES: list[ModelingLanguage[Any]] = [Pyomo(), GAMSPy(), AMPL()]
 
 
 def get_language(name: str) -> ModelingLanguage[Any]:
