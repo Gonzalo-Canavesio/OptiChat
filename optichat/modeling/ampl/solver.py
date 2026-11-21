@@ -5,6 +5,7 @@ import contextlib
 
 from amplpy import AMPL, modules
 
+from optichat.modeling.ampl import hide_solver_modules
 from optichat.modeling.solvers import Solver
 from optichat.modeling.termination import TerminationCondition
 
@@ -31,9 +32,9 @@ def solver_name(solver: Solver) -> str:
 
 
 def solver_executable(solver: Solver) -> str:
-    """The full path of the solver's amplpy module driver, so that another
-    executable of that name earlier on PATH (see optichat/modeling/ampl/__init__)
-    is not run instead; its AMPL name if the module is not installed."""
+    """The full path of the solver's amplpy module driver, which is not on PATH
+    (see optichat/modeling/ampl/__init__), so that no other executable of that
+    name is run instead; its AMPL name if the module is not installed."""
     name = solver_name(solver)
     return modules.find(name) or name
 
@@ -46,6 +47,8 @@ def solve_ampl_model(
 
     A time limit is added to the solver's options the model already has, for this
     solve only."""
+    # The model file may have put the solver modules back on PATH
+    hide_solver_modules()
     name = solver_name(solver)
     option = f"{name}_options"
     model_options = model.get_option(option) or ""
