@@ -23,6 +23,12 @@ restored model must be solved again before its structure is extracted (as
 GAMSPy's). One defect is worked around: `snapshot` writes the fixed instances of
 some variables as `fix <variable>;`, fixing all of them, so its fixes section is
 replaced by one `fix` per fixed instance (_fixes).
+
+AMPL's presolve runs whenever the problem is generated, also to read the
+`status` suffix _fixes needs, and on a model it finds infeasible it raises
+(e.g. "constraint ... cannot hold") instead. So the snapshot is taken with
+`option presolve 0`, the model's own value is put back after, and the snapshot
+ends by setting it, so that a restored or copied model has it too.
 """
 
 from pathlib import Path
@@ -39,12 +45,23 @@ _FIXES_END = "###fixes-end"
 
 def snapshot(model: AMPL) -> str:
     """AMPL statements that rebuild `model`, with its changes, in a new AMPL."""
-    text = model.get_output("snapshot;")
-    start = text.find(_FIXES_START)
-    end = text.find(_FIXES_END, start)
-    if start < 0 or end < 0:
-        raise RuntimeError("AMPL's snapshot of the model has no fixes section.")
-    return text[: start + len(_FIXES_START)] + _fixes(model) + text[end:]
+    presolve = model.get_option("presolve")
+    model.option["presolve"] = 0
+    try:
+        text = model.get_output("snapshot;")
+        start = text.find(_FIXES_START)
+        end = text.find(_FIXES_END, start)
+        if start < 0 or end < 0:
+            raise RuntimeError("AMPL's snapshot of the model has no fixes section.")
+        fixes = _fixes(model)
+    finally:
+        model.option["presolve"] = presolve
+    return (
+        text[: start + len(_FIXES_START)]
+        + fixes
+        + text[end:]
+        + f"\noption presolve {_literal(str(presolve))};\n"
+    )
 
 
 def save(model: AMPL, directory: Path) -> None:
