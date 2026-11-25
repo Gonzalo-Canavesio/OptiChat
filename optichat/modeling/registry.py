@@ -11,6 +11,17 @@ from optichat.modeling.pyomo.language import Pyomo
 LANGUAGES: list[ModelingLanguage[Any]] = [Pyomo(), GAMSPy(), AMPL()]
 
 
+def language_names() -> str:
+    """The names of the supported languages, for the user: "Pyomo, GAMSPy or
+    AMPL"."""
+    names = [language.name for language in LANGUAGES]
+    return " or ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _with_article(noun: str) -> str:
+    return f"{'an' if noun[:1].upper() in 'AEIOU' else 'a'} {noun}"
+
+
 def get_language(name: str) -> ModelingLanguage[Any]:
     """Return the language registered under `name`; raise ValueError if none."""
     for language in LANGUAGES:
@@ -40,8 +51,7 @@ def find_model(module: ModuleType) -> tuple[ModelingLanguage[Any], Any]:
             found.append((language, model))
     if not found:
         model_types = " or ".join(
-            f"a {language.name} {language.model_class.__name__}"
-            for language in LANGUAGES
+            _with_article(language.model_description) for language in LANGUAGES
         )
         raise ValueError(f"The file must define {model_types}; found none.")
     if len(found) > 1:

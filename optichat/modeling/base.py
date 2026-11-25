@@ -39,6 +39,14 @@ class ModelingLanguage[M](ABC):
                 f"{cls.__name__} must subclass ModelingLanguage[<model class>]."
             )
 
+    @property
+    def model_description(self) -> str:
+        """How messages name its models: the language and model class (e.g.
+        "Pyomo ConcreteModel"), or "<language> object" when the class has the
+        language's name (amplpy's AMPL)."""
+        class_name = self.model_class.__name__
+        return f"{self.name} {'object' if class_name == self.name else class_name}"
+
     def find_model(self, module: ModuleType) -> M | None:
         """The model that `module` defines, None if it defines none.
 
@@ -50,8 +58,8 @@ class ModelingLanguage[M](ABC):
         )
         if len(models) > 1:
             raise ValueError(
-                f"The file defines {len(models)} {self.name} "
-                f"{self.model_class.__name__}s; it must define one."
+                f"The file defines {len(models)} {self.model_description}s; "
+                "it must define one."
             )
         return models[0] if models else None
 

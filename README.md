@@ -36,7 +36,7 @@ These models are usually developed by optimization experts but are used by pract
 As a result, practitioners often struggle to interact with and draw useful conclusions from optimization models independently.
 
 ## Scope
-Model: OptiChat supports feasible/infeasible optimization model written in [Pyomo](http://www.pyomo.org).
+Model: OptiChat supports feasible/infeasible optimization model written in [Pyomo](http://www.pyomo.org), [GAMSPy](https://gamspy.readthedocs.io) or [AMPL](https://ampl.com) (through [amplpy](https://amplpy.ampl.com)).
 
 Query: OptiChat supports diagnosing, retrieval, sensitivity, what-if and why-not queries, as exemplified in ([Query Example](#QuestionClass))
 
@@ -44,6 +44,7 @@ Query: OptiChat supports diagnosing, retrieval, sensitivity, what-if and why-not
 <a name="installation"></a>
 1. Install python3 and pip
 2. Install python packages ```pip install -r requirements.txt``` (Please note we are still updating the requirements.txt) or ```conda env create -f environment.yml``` to create a new environment.
+   AMPL models need `amplpy` and its solver modules (CBC, HiGHS, Gurobi, CPLEX), which come from AMPL's own package index: `uv sync` installs them (see `[tool.uv.index]` in pyproject.toml); with pip, run ```pip install amplpy``` and ```python -m amplpy.modules install highs cbc gurobi cplex```. The modules ship with a size-limited demo license; for AMPL Community Edition, activate your license with ```python -m amplpy.modules activate <license-uuid>```.
 3. Install Gurobi following the instructions in the youtube videos  [here](https://support.gurobi.com/hc/en-us/articles/4534161999889). For windows without admin access, follow the instructions
 [here](https://support.gurobi.com/hc/en-us/articles/360060996432-How-do-I-install-Gurobi-on-Windows-without-administrator-credentials-)
 4. Apply for an OpenAI API key [here](https://platform.openai.com/).  Add the key to your environment variables as ```OPENAI_API_KEY```
@@ -140,6 +141,20 @@ model.wd = Constraint(model.t, rule=wd_rule, doc="Worker balance - job different
 
 # Objective
 model.obj = Objective(expr=sum(10 * model.s[t] + (model.wage + model.sf[t]) * model.w[t] for t in model.t), sense=minimize)
+```
+
+## AMPL models
+
+An AMPL model file is a `.py` file that creates one `amplpy.AMPL` object and reads the model and its data into it; OptiChat detects the language from that object. The file must not solve the model: OptiChat solves it with the solver chosen in the chat (the AMPL solver modules are kept off `PATH`, so a solve by solver name inside the file would not find them). Upload the `.mod` and data files the file reads as data files. See [examples/diet_ampl](examples/diet_ampl):
+
+```python
+from amplpy import AMPL
+
+ampl = AMPL()
+ampl.read("diet.mod")
+ampl.set["n"] = ["calorie", "protein"]
+ampl.param["b"] = {"calorie": 3, "protein": 70}
+# ... the other sets and parameters
 ```
 
 # Citation

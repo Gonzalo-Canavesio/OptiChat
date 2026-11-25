@@ -75,8 +75,8 @@ def render_create_chat_dialog(profile: ProfileConfig, solver: Solver) -> None:
         model_file = st.file_uploader(
             "Model file (.py) (Required)",
             type=["py"],
-            help="A Pyomo or GAMSPy model. The modeling language is detected "
-            "automatically.",
+            help="A Pyomo, GAMSPy or AMPL (amplpy) model. The modeling language "
+            "is detected automatically.",
         )
         data_files = st.file_uploader(
             "Data files (Optional)",

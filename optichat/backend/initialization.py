@@ -8,7 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.loading import ModelFileError, load_model_file
-from optichat.modeling.registry import get_language
+from optichat.modeling.registry import get_language, language_names
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 
@@ -44,7 +44,7 @@ def uploaded_text(path: Path) -> str | None:
 
 class InitializedModel(_Frozen):
     modeling_language: Annotated[str, AfterValidator(_registered_language)]
-    """Name of the modeling language it is written in (e.g. "Pyomo", "GAMSPy"), one
+    """Name of the modeling language it is written in (e.g. "Pyomo", "AMPL"), one
     of those in registry.LANGUAGES."""
     source_code: str
     """The model file as the user uploaded it."""
@@ -60,8 +60,8 @@ class ModelLoadError(Exception):
         self.reason = reason
         super().__init__(
             f"The model could not be loaded ({reason}). Check that the .py file "
-            "defines a Pyomo or GAMSPy model and that every data file it reads was "
-            "uploaded."
+            f"defines a {language_names()} model and that every data file it reads "
+            "was uploaded."
         )
 
 
