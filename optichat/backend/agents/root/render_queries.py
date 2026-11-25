@@ -190,7 +190,7 @@ def render_versions(
 def render_created_version(
     info: VersionInfo, parent_objective: float | None, warnings: Sequence[str]
 ) -> str:
-    """The version solve_with_changes created, as Markdown: its name, its parent
+    """The version make_change created, as Markdown: its name, its parent
     and the changes as applied, the warnings about them, how solving ended and
     its objective against the parent's objective `parent_objective`; for an
     infeasible version, where to read why."""

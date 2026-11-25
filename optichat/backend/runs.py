@@ -71,7 +71,8 @@ def get_root_agent(
     profile: ProfileConfig, versions: ChatVersions, solver: Solver
 ) -> BaseAgent:
     """The root agent of `profile`, with the tools that read any of `versions`
-    and solve with `solver`, built for each run.
+    and its modeler (the tool change_model, S14), which changes them and solves
+    with `solver`, built for each run.
 
     Not cached: building it takes a fraction of a millisecond, and it reads the
     profile's connection (API key) then, so an edited connection applies to the
@@ -138,7 +139,7 @@ async def _run_root_agent(
     later event does not fail the run.
 
     The agent's tools read any version of the chat's model (the base version and
-    those created from it) and solve with `solver`.
+    those created from it); its modeler creates new ones, solved with `solver`.
     """
     session = await store.get_session(chat_id)
     if session is None:
