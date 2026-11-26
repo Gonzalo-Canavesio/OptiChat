@@ -7,6 +7,7 @@ from optichat.backend.agents.illustrator.render import (
 )
 from optichat.modeling.changes import (
     BoundChange,
+    DeactivateChange,
     FixChange,
     ModelChange,
     ParameterChange,
@@ -442,6 +443,9 @@ def _change(change: ModelChange) -> str:
             return f"{entry} fixed at {_number(change.value)}"
         case UnfixChange():
             return f"{_code(_instance_name(change.variable, change.index))} unfixed"
+        case DeactivateChange():
+            entry = _code(_instance_name(change.constraint, change.index or ()))
+            return f"{entry} deactivated"
 
 
 def _component_list(result: ComponentList) -> str:

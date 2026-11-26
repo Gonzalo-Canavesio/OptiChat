@@ -117,7 +117,7 @@ def _create_version_in_process(
     solve and save it as the version `name`. Restoring may run user code, so only
     the child calls it."""
     model = restore_model(directory, parent)
-    language_of(model).apply_changes(model, changes)
+    model = language_of(model).apply_changes(model, changes)
     solved = solve(model, solver)
     return save_solved_version(
         solved, solver, directory, name, parent=parent, changes=changes

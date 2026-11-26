@@ -1,17 +1,27 @@
 """Applying typed model changes (optichat/modeling/changes.py) to a GAMSPy model."""
 
 from collections.abc import Sequence
+from functools import reduce
 from types import EllipsisType
 
 import gamspy as gp
 
 from optichat.modeling.changes import (
     BoundChange,
+    DeactivateChange,
     FixChange,
     ModelChange,
     ParameterChange,
     UnfixChange,
 )
+from optichat.modeling.gamspy.diagnosis import (
+    _assign,
+    _conditions,
+    _definition,
+    _positions,
+    _relation,
+)
+from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 from optichat.modeling.structure import Index
 
 _BOUNDS_BEFORE_FIX = "_optichat_bounds_before_fix"
@@ -19,13 +29,28 @@ _BOUNDS_BEFORE_FIX = "_optichat_bounds_before_fix"
 fixed in it, keyed by (variable name, labels), its (lower, upper) bounds just
 before: GAMS has no unfix, so UnfixChange puts them back."""
 
+_ATTRIBUTES = "_optichat_"
+"""The start of the names of the attributes OptiChat keeps on a gp.Model (as
+_BOUNDS_BEFORE_FIX), which a rebuilt model carries over."""
 
-def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> None:
-    """Apply `changes` to `model` in place, in order (see
-    ModelingLanguage.apply_changes), with GAMS assignments run in its container:
-    a parameter entry (added if the parameter lists no value there, i.e. 0) and
-    the .lo, .up and .fx of a variable instance (a bound removed with None
-    becomes -inf or +inf).
+_OFF = f"{HELPER_PREFIX}off_"
+"""The start of the name of the set, one per equation, of the instances of that
+equation a DeactivateChange left out: `optichat_off_<equation>`."""
+
+
+def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
+    """Apply `changes` to `model`, in order (see ModelingLanguage.apply_changes),
+    with GAMS assignments run in its container: a parameter entry (added if the
+    parameter lists no value there, i.e. 0) and the .lo, .up and .fx of a
+    variable instance (a bound removed with None becomes -inf or +inf). Return
+    the model to use from then on: `model`, unless a change rebuilt it.
+
+    Deactivating a whole equation rebuilds the gp.Model without it, under the
+    same name and with the same OptiChat attributes (assigning `equations` alone
+    would leave the solver using it: odd/reports/structural-probes.md, P2).
+    Deactivating one instance adds it to the set `optichat_off_<equation>` and,
+    the first time, defines the equation again only where its instance is not in
+    that set (P1; a sameAs condition would break the rates).
 
     GAMS keeps no fixed flag: fixing sets both bounds to the value. Unfixing an
     instance a FixChange fixed in this same model object (in this call or an
@@ -37,6 +62,10 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> None:
     container = model.container
     for change in changes:
         match change:
+            case DeactivateChange() if not change.index:
+                model = _without_equation(model, change.constraint)
+            case DeactivateChange():
+                _without_instance(model, change.constraint, change.index or ())
             case ParameterChange():
                 parameter = _symbol(container, change.parameter, gp.Parameter)
                 labels = _labels(change.index)
@@ -72,6 +101,65 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> None:
                     bounds = defaults["lower"], defaults["upper"]
                 variable.lo[_at(labels)] = bounds[0]
                 variable.up[_at(labels)] = bounds[1]
+    return model
+
+
+def _equation(model: gp.Model, name: str) -> gp.Equation:
+    """The equation `name` of `model`."""
+    for equation in model.equations:
+        if equation.name == name and name not in model._autogen_symbols:
+            return equation
+    raise ValueError(f"The model has no constraint named '{name}'.")
+
+
+def _without_equation(model: gp.Model, name: str) -> gp.Model:
+    """`model` rebuilt without the equation `name`. The equations GAMSPy
+    generated for it (an objective given as an expression) are left out too: the
+    new model generates its own."""
+    _equation(model, name)
+    autogen = set(model._autogen_symbols)
+    rebuilt = gp.Model(
+        model.container,
+        name=model.name,
+        description=model.description,
+        equations=[
+            e for e in model.equations if e.name != name and e.name not in autogen
+        ],
+        problem=model.problem,
+        sense=model.sense,
+        objective=model._objective,
+        limited_variables=model._limited_variables,
+    )
+    for attribute, value in vars(model).items():
+        if attribute.startswith(_ATTRIBUTES):
+            setattr(rebuilt, attribute, value)
+    return rebuilt
+
+
+def _without_instance(model: gp.Model, name: str, index: Index) -> None:
+    """Leave the instance of the equation `name` at `index` out of `model`."""
+    equation = _equation(model, name)
+    labels = _labels(index)
+    if not _in_domain(equation, labels):
+        raise ValueError(f"The constraint '{name}' has no instance at {index}.")
+    _drop_record(equation, labels)
+    container = model.container
+    off = container.data.get(f"{_OFF}{name}")
+    if isinstance(off, gp.Set):
+        off[labels] = True
+        return
+    off = gp.Set(
+        container,
+        f"{_OFF}{name}",
+        domain=equation.domain,
+        records=[labels],
+        description=f"Instances of {name} left out by OptiChat",
+    )
+    positions = _positions(equation)
+    conditions = [*_conditions(_definition(equation)), ~off[*positions]]
+    _assign(
+        equation, positions, reduce(lambda a, b: a & b, conditions), _relation(equation)
+    )
 
 
 def _labels(index: Index) -> tuple[str, ...]:
@@ -93,7 +181,23 @@ def _symbol[S: gp.Parameter | gp.Variable](
     return symbol
 
 
-def _in_domain(symbol: gp.Parameter | gp.Variable, labels: tuple[str, ...]) -> bool:
+def _drop_record(equation: gp.Equation, labels: tuple[str, ...]) -> None:
+    """Remove the record of the equation's instance at `labels`, if it has one:
+    a solve does not remove the records of instances it no longer generates."""
+    records = equation.records
+    if records is None or records.empty:
+        return
+    mask = None
+    for position, label in enumerate(labels):
+        matches = records.iloc[:, position].astype(str) == label
+        mask = matches if mask is None else mask & matches
+    if mask is not None and mask.any():
+        equation.setRecords(records[~mask].reset_index(drop=True))
+
+
+def _in_domain(
+    symbol: gp.Parameter | gp.Variable | gp.Equation, labels: tuple[str, ...]
+) -> bool:
     """Whether `labels` is an index of `symbol`'s domain: each label a member of
     the set at its position (any label for the universe "*")."""
     if len(labels) != symbol.dimension:

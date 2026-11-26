@@ -81,11 +81,16 @@ class GAMSPy(ModelingLanguage[gp.Model]):
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
 
-    def apply_changes(self, model: gp.Model, changes: Sequence[ModelChange]) -> None:
+    def apply_changes(
+        self, model: gp.Model, changes: Sequence[ModelChange]
+    ) -> gp.Model:
         """Apply `changes` (see gamspy/changes.py) and add them to the ones the
-        model remembers, which `save` keeps for `restore` to replay."""
-        apply_model_changes(model, changes)
-        setattr(model, _CHANGES, (*getattr(model, _CHANGES, ()), *changes))
+        model remembers, which `save` keeps for `restore` to replay; return the
+        model to use from then on (a new gp.Model after deactivating a whole
+        equation), which remembers them."""
+        applied = apply_model_changes(model, changes)
+        setattr(applied, _CHANGES, (*getattr(model, _CHANGES, ()), *changes))
+        return applied
 
     def save(self, model: gp.Model, directory: Path) -> None:
         """Write <directory>/gamspy.json: the model file the model was found in,
@@ -150,8 +155,7 @@ class GAMSPy(ModelingLanguage[gp.Model]):
                 f"The model file {model_file} no longer defines the GAMSPy model "
                 f"'{model_name}'."
             )
-        self.apply_changes(model, changes)
-        return model
+        return self.apply_changes(model, changes)
 
     def elastic_model(self, model: gp.Model, solver: Solver) -> ElasticModel:
         return elastic_model(model, solver)

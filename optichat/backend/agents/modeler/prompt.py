@@ -37,6 +37,8 @@ to force a decision, fix that variable at the value asked about with a "fix" \
 change; when the user's words give a limit instead of a value ("at least", "at \
 most"), set that bound of the variable instead.
 - To free a variable fixed in an earlier version, use an "unfix" change.
+- A request to remove or drop a constraint, or one instance of it (e.g. "what if \
+there were no calorie requirement?"), is a "deactivate" change.
 - A fix for an infeasible version is the change the request gives: apply it as \
 given, nothing else.
 - Give every change of the request in one make_change call.

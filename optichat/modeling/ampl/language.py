@@ -31,8 +31,11 @@ class AMPL(ModelingLanguage[amplpy.AMPL]):
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
 
-    def apply_changes(self, model: amplpy.AMPL, changes: Sequence[ModelChange]) -> None:
+    def apply_changes(
+        self, model: amplpy.AMPL, changes: Sequence[ModelChange]
+    ) -> amplpy.AMPL:
         apply_model_changes(model, changes)
+        return model
 
     def save(self, model: amplpy.AMPL, directory: Path) -> None:
         persistence.save(model, directory)

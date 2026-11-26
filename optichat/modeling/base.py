@@ -85,8 +85,11 @@ class ModelingLanguage[M](ABC):
         """
 
     @abstractmethod
-    def apply_changes(self, model: M, changes: Sequence[ModelChange]) -> None:
-        """Apply `changes` to `model`, in place and in order.
+    def apply_changes(self, model: M, changes: Sequence[ModelChange]) -> M:
+        """Apply `changes` to `model`, in order, and return the model to use from
+        then on: `model` itself, changed in place, unless a change needs a new
+        model object (GAMSPy rebuilds its gp.Model to leave out an equation), in
+        which case `model` must no longer be used.
 
         They must be the changes validate_changes returned for the model's
         structure, so they can apply and name every entry with the model's own

@@ -255,6 +255,8 @@ def _equation_index_sets(symbol: gp.Equation) -> tuple[str, ...]:
 
 def _sets(container: gp.Container) -> Iterable[ModelSet]:
     for symbol in container.getSets():
+        if symbol.name.startswith(HELPER_PREFIX):
+            continue  # OptiChat's, e.g. the instances a change left out
         domain = tuple(symbol.domain_names)
         yield ModelSet(
             name=symbol.name,

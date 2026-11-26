@@ -4,11 +4,13 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any, cast
 
 from amplpy import AMPL
 
 from optichat.modeling.changes import (
     BoundChange,
+    DeactivateChange,
     FixChange,
     ModelChange,
     ParameterChange,
@@ -38,6 +40,9 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
     other instances keep their declared bound expressions (they still follow the
     parameters in them), and the variable keeps the rest of its declaration:
     e.g. `binary` still keeps its bounds 0..1 in force, like Pyomo's Binary.
+
+    A constraint, or one instance, is deactivated with AMPL's `drop`, which the
+    saved snapshot keeps.
     """
     for change in changes:
         match change:
@@ -49,6 +54,8 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
                 _instance(model, change.variable, change.index).fix(change.value)
             case UnfixChange():
                 _instance(model, change.variable, change.index).unfix()
+            case DeactivateChange():
+                _constraint(model, change.constraint, change.index).drop()
 
 
 def _key(index: Index) -> object:
@@ -96,6 +103,23 @@ def _instance(model: AMPL, name: str, index: Index):
     if tuple(index) not in instances:
         raise ValueError(f"The variable '{name}' has no instance at {index}.")
     return variable[_key(index)]
+
+
+def _constraint(model: AMPL, name: str, index: Index | None):
+    """The amplpy constraint `name`, or its instance at `index`, checked to be
+    one it has."""
+    if name not in _names(model.get_constraints()):
+        raise ValueError(f"The model has no constraint named '{name}'.")
+    constraint = model.get_constraint(name)
+    if not index:
+        return constraint
+    instances = {
+        key if isinstance(key, tuple) else (key,) for key, _ in constraint.instances()
+    }
+    if len(index) != constraint.indexarity() or tuple(index) not in instances:
+        raise ValueError(f"The constraint '{name}' has no instance at {index}.")
+    # amplpy's stubs type the key as a tuple, though a label is accepted too
+    return constraint[cast(Any, _key(index))]
 
 
 def _set_bound(model: AMPL, change: BoundChange) -> None:

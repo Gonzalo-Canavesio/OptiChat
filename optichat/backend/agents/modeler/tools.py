@@ -52,12 +52,13 @@ class VersionChange(TypedDict):
     kind: str
     parameter: NotRequired[str]
     variable: NotRequired[str]
+    constraint: NotRequired[str]
     index: NotRequired[list[str]]
     side: NotRequired[str]
     value: NotRequired[float | None]
 
 
-_CHANGE_KINDS = ("parameter", "bound", "fix", "unfix")
+_CHANGE_KINDS = ("parameter", "bound", "fix", "unfix", "deactivate")
 _MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
 
 
@@ -95,7 +96,8 @@ def modeler_tools(
         objective (absolute and relative); when the new version is infeasible
         the text says so. A change that cannot apply (an unknown or immutable
         parameter, a wrong index, a bound the variable's type cannot take, two
-        changes to the same entry) comes back as an error to correct and try
+        changes to the same entry, every instance of a constraint deactivated
+        one by one) comes back as an error to correct and try
         again; a version that could not be created (its solve failed or took too
         long) comes back as an error to report, not to retry. Either way no
         version is created. After 3 failed calls for one request, or one version
@@ -115,6 +117,10 @@ def modeler_tools(
                 "fix": fix one variable instance at a value, so solving cannot
                 change it: "variable", "index", "value".
                 "unfix": free a fixed variable instance: "variable", "index".
+                "deactivate": remove a constraint from the model: "constraint"
+                (its exact name) and, to remove only one instance, "index" (one
+                label per index set);
+                omit "index" to remove every instance.
                 No "*" in an index: each change names one entry; give one
                 change per entry, at most one per entry and side.
             version: The model version to change, as the request gives it

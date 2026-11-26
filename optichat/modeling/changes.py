@@ -4,7 +4,7 @@ T2: S3). Applying them to a real model is each language's job."""
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -73,8 +73,20 @@ class UnfixChange(_Change):
     """As `BoundChange.index`."""
 
 
+class DeactivateChange(_Change):
+    """Remove a constraint, or one instance of it, from the model: afterwards it
+    is absent from the model's structure, in every language."""
+
+    kind: Literal["deactivate"] = "deactivate"
+    constraint: str
+    """Name of the constraint."""
+    index: Index | None = None
+    """The instance, one label per position; None for every instance (the whole
+    constraint, also a scalar one)."""
+
+
 ModelChange = Annotated[
-    ParameterChange | BoundChange | FixChange | UnfixChange,
+    ParameterChange | BoundChange | FixChange | UnfixChange | DeactivateChange,
     Field(discriminator="kind"),
 ]
 """One typed change to a model, told apart by its `kind`."""
@@ -133,15 +145,27 @@ def validate_changes(
     domain cannot solve with (_UNSOLVABLE_BOUNDS, e.g. a GAMS binary's upper bound
     2); a variable with several domains follows only the rules all of them have.
 
+    A deactivation names a constraint of the structure, and one of its instances
+    or none (every instance): each constraint or instance at most once, never
+    the whole constraint and one of its instances, and never every instance one
+    by one (the whole constraint is one change).
+
     Return them with each index written in the structure's own labels (e.g. the
-    label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs.
+    label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs;
+    a deactivation of a scalar constraint with the index () gets None.
     """
     if not changes:
         raise InvalidChangeError(None, None, "Give at least one change.")
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
+    removed: dict[str, _Removed] = {}
     validated: list[ModelChange] = []
     for position, change in enumerate(changes, start=1):
+        if isinstance(change, DeactivateChange):
+            entry = _entry_text(change.constraint, change.index or ())
+            invalid = _Invalid(position, entry)
+            validated.append(_deactivation(structure, change, removed, invalid))
+            continue
         if isinstance(change, ParameterChange):
             name = change.parameter
         else:
@@ -374,6 +398,108 @@ def _unlisted_entry(
         return None
     combinations = _product(domain)
     return combinations[0] if combinations else None
+
+
+@dataclass
+class _Removed:
+    """What the changes so far deactivate of one constraint."""
+
+    whole: int | None = None
+    """The change that deactivates every instance, if one does."""
+    instances: dict[tuple, tuple[int, Index]] = field(default_factory=dict)
+    """The change, and the instance, of each instance deactivated, by its key."""
+
+
+def _deactivation(
+    structure: ModelStructure,
+    change: DeactivateChange,
+    removed: dict[str, _Removed],
+    invalid: _Invalid,
+) -> DeactivateChange:
+    """`change` checked against the structure as the earlier changes of the list
+    leave it (`removed`, which it updates), with its instance in the structure's
+    own labels."""
+    name, index = change.constraint, change.index
+    constraints = {c.name: c for c in structure.constraints}
+    if name not in constraints:
+        kinds = {c.name: k for k, c in _components(structure)}
+        if name in kinds:
+            noun = kinds[name].replace("_", " ")
+            raise invalid(f"'{name}' is not a constraint; its kind is {noun}.")
+        raise invalid(
+            _message(
+                QueryError(
+                    message=f"No constraint is named '{name}'.",
+                    similar_names=_similar(name, list(constraints)),
+                )
+            )
+        )
+    constraint = constraints[name]
+    noun = f"the constraint '{name}'"
+    arity = len(constraint.values[0].index) if constraint.values else None
+    if arity is None:
+        arity = len(constraint.index_sets)
+    if arity == 0 and index:
+        raise invalid(f"{noun} is scalar: omit the index.")
+    if arity == 0 or index is None:
+        index = None
+    elif not index:
+        over = ", ".join(constraint.index_sets)
+        raise invalid(
+            f"{noun} is indexed (over {over}): give the index of one instance, one "
+            "label per position, or omit the index to deactivate every instance."
+        )
+    state = removed.setdefault(name, _Removed())
+    if index is None:
+        if state.whole is not None:
+            raise invalid(
+                f"change {state.whole} already deactivates it; give one change per "
+                "entry."
+            )
+        if state.instances:
+            earlier, instance = next(iter(state.instances.values()))
+            raise invalid(
+                f"change {earlier} already deactivates one of its instances, "
+                f"{_entry_text(name, instance)}: deactivate every instance with "
+                "this change alone."
+            )
+        state.whole = invalid.position
+        return change.model_copy(update={"index": None})
+    if not constraint.values:
+        raise invalid(
+            f"{noun} lists no instances (e.g. the solve stopped before generating "
+            "them), so one of them cannot be deactivated: omit the index to "
+            "deactivate every instance."
+        )
+    if len(index) != arity:
+        raise invalid(
+            f"the index has {len(index)} positions, but the instances of '{name}' "
+            f"have {arity}: give one label per position."
+        )
+    found = _find(constraint.values, constraint.index_sets, index, 0, 1)
+    if isinstance(found, QueryError):
+        raise invalid(_message(found))
+    if not found.selected:
+        hint = found.paging.get("hint") or ""
+        raise invalid(f"{noun} has no instance at {tuple(index)}. {hint}".strip())
+    stored = found.selected[0].index
+    key = _index_key(stored)
+    if state.whole is not None:
+        raise invalid(
+            f"change {state.whole} already deactivates every instance of '{name}'."
+        )
+    if key in state.instances:
+        earlier, _ = state.instances[key]
+        raise invalid(
+            f"change {earlier} already deactivates it; give one change per entry."
+        )
+    if len(state.instances) + 1 >= len(constraint.values):
+        raise invalid(
+            f"it is the last instance of '{name}' left: deactivate the whole "
+            "constraint instead, with one change that omits the index."
+        )
+    state.instances[key] = (invalid.position, stored)
+    return change.model_copy(update={"index": stored})
 
 
 def _variable_instance(

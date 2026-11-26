@@ -99,8 +99,11 @@ def model_structure(
             for name, entity in variable_entities
         ),
         constraints=tuple(
-            _constraint(model, name, entity, names, solved, has_duals)
+            constraint
             for name, entity in _own(model.get_constraints())
+            if (
+                constraint := _constraint(model, name, entity, names, solved, has_duals)
+            )
         ),
         objective=objective.component(names),
         solution=Solution(
@@ -466,17 +469,24 @@ def _sense(lower: float | None, upper: float | None) -> ConstraintSense | None:
 
 def _constraint_values(
     model: AMPL, name: str, arity: int, solved: bool, has_duals: bool
-) -> tuple[ConstraintValue, ...]:
+) -> tuple[tuple[ConstraintValue, ...], bool]:
+    """Its instances not dropped (`drop`), and whether it had any (dropped or
+    not)."""
     try:
-        rows = _rows(model, name, arity, ("body", "lb", "ub", "dual"))
+        rows = _rows(model, name, arity, ("body", "lb", "ub", "dual", "astatus"))
     except Exception:
         # A logical constraint has no body nor bounds: only its instances
         try:
-            indexes = [index for index, _ in _rows(model, name, arity, ("astatus",))]
+            statuses = _rows(model, name, arity, ("astatus",))
         except Exception:
-            return ()
-        return tuple(ConstraintValue(index=index, body=None) for index in indexes)
-    return tuple(
+            return (), False
+        values = tuple(
+            ConstraintValue(index=index, body=None)
+            for index, (status,) in statuses
+            if status != "drop"
+        )
+        return values, bool(statuses)
+    values = tuple(
         ConstraintValue(
             index=index,
             body=_number(body) if solved else None,
@@ -484,8 +494,10 @@ def _constraint_values(
             upper=_bound(upper),
             dual=_marginal(dual, has_duals),
         )
-        for index, (body, lower, upper, dual) in rows
+        for index, (body, lower, upper, dual, status) in rows
+        if status != "drop"
     )
+    return values, bool(rows)
 
 
 def _constraint(
@@ -495,10 +507,14 @@ def _constraint(
     names: _Names,
     solved: bool,
     has_duals: bool,
-) -> Constraint:
-    declaration = _declaration(model, name)
+) -> Constraint | None:
+    """The constraint `name`; None if every instance it has is dropped (`drop`,
+    e.g. a DeactivateChange)."""
     arity = entity.indexarity()
-    values = _constraint_values(model, name, arity, solved, has_duals)
+    values, has_instances = _constraint_values(model, name, arity, solved, has_duals)
+    if has_instances and not values:
+        return None
+    declaration = _declaration(model, name)
     senses: dict[ConstraintSense, None] = {}
     for value in values:
         sense = _sense(value.lower, value.upper)

@@ -4,10 +4,12 @@ from collections.abc import Hashable, Sequence
 from typing import Any, cast
 
 import pyomo.environ as pyo
+from pyomo.core.base.constraint import ConstraintData
 from pyomo.core.base.var import VarData
 
 from optichat.modeling.changes import (
     BoundChange,
+    DeactivateChange,
     FixChange,
     ModelChange,
     ParameterChange,
@@ -21,7 +23,9 @@ def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> N
     ModelingLanguage.apply_changes).
 
     Pyomo keeps a fixed variable's bounds, so unfixing it gives back the bounds
-    it had before it was fixed, however it was fixed.
+    it had before it was fixed, however it was fixed. A deactivated constraint or
+    instance stays in the model, inactive, so the solver and the structure leave
+    it out.
     """
     for change in changes:
         match change:
@@ -39,6 +43,8 @@ def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> N
                 variable.fix(cast(Any, change.value))
             case UnfixChange():
                 _variable(model, change.variable, change.index).unfix()
+            case DeactivateChange():
+                _deactivate(model, change)
 
 
 def _key(index: Index) -> Hashable:
@@ -68,6 +74,20 @@ def _set_parameter(model: pyo.ConcreteModel, change: ParameterChange) -> None:
             f"The parameter '{change.parameter}' has no entry at {change.index}."
         )
     parameter[key] = change.value
+
+
+def _deactivate(model: pyo.ConcreteModel, change: DeactivateChange) -> None:
+    constraint = _component(model, change.constraint, pyo.Constraint)
+    assert isinstance(constraint, pyo.Constraint)
+    if not change.index:
+        constraint.deactivate()
+        return
+    key = _key(change.index)
+    if key not in constraint:
+        raise ValueError(
+            f"The constraint '{change.constraint}' has no instance at {change.index}."
+        )
+    cast(ConstraintData, constraint[key]).deactivate()
 
 
 def _variable(model: pyo.ConcreteModel, name: str, index: Index) -> VarData:
