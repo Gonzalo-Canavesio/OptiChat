@@ -42,8 +42,14 @@ given, nothing else.
 - Give every change of the request in one make_change call.
 
 WHEN MAKE_CHANGE FAILS
-- An error means no version was created. Read it, correct what it points to (for \
-example a name, an index or a value) and call make_change again.
+- An error means no version was created. Its last line says whether another call \
+can help.
+- When it says to correct what the error points to and call make_change again \
+(a name, an index, a version or a value the model does not have, or a malformed \
+change), correct that and call make_change again.
+- When it says not to call make_change again (solving failed or took too long, \
+or the version could not be created), do not call make_change again: no other \
+change can fix it. Stop and answer why no version was created, with its error.
 - After 3 failed calls it accepts no more: stop and answer why the change could \
 not be made.
 

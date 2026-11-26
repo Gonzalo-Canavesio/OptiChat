@@ -41,7 +41,8 @@ def create_modeler_agent(
     ChangeRequest. Its tools, `list_components` and `get_component`, read
     `versions` as root's do; `make_change` changes one of them, solves it with
     `solver`, the solver of the run's message, and saves the result as a new
-    version, at most 3 failed attempts per request. Its answer, the text
+    version, at most 3 failed attempts per request and none after a version
+    that could not be created. Its answer, the text
     make_change returned or why no version was created, is what root gets.
     """
     return Agent(

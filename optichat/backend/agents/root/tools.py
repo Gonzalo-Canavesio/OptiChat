@@ -313,10 +313,10 @@ def model_tools(
             }
         except (OSError, ValueError) as e:
             logger.warning("The versions of the chat could not be read: %s", e)
-            return _error(_VERSIONS_UNREADABLE)
+            return tool_error(_VERSIONS_UNREADABLE)
         except Exception:
             logger.exception("The tool list_versions failed")
-            return _error(
+            return tool_error(
                 "The tool list_versions failed unexpectedly; try another question."
             )
 
@@ -471,19 +471,21 @@ def model_tools(
         """
         page_offset = _integer(offset)
         if page_offset is None or page_offset < 0:
-            return _error(f"offset must be an integer of at least 0, not {offset!r}.")
+            return tool_error(
+                f"offset must be an integer of at least 0, not {offset!r}."
+            )
         try:
-            structure = await asyncio.to_thread(_version_structure, versions, version)
+            structure = await asyncio.to_thread(version_structure, versions, version)
             if isinstance(structure, dict):
                 return structure
             model = await asyncio.to_thread(structure.get)
             if isinstance(model, str):
-                return _error(model)
+                return tool_error(model)
             diagnosis = None
             if model.solution.is_infeasible:
                 diagnosis = await asyncio.to_thread(structure.get_diagnosis)
                 if isinstance(diagnosis, str):
-                    return _error(diagnosis)
+                    return tool_error(diagnosis)
             return {
                 "result": render_read_version(structure.version)
                 + render_diagnosis(
@@ -492,7 +494,7 @@ def model_tools(
             }
         except Exception:
             logger.exception("The tool get_infeasibility_diagnosis failed")
-            return _error(
+            return tool_error(
                 "The tool get_infeasibility_diagnosis failed unexpectedly; try "
                 "another question."
             )
@@ -532,16 +534,18 @@ def model_tools(
         """
         page_offset = _integer(offset)
         if page_offset is None or page_offset < 0:
-            return _error(f"offset must be an integer of at least 0, not {offset!r}.")
+            return tool_error(
+                f"offset must be an integer of at least 0, not {offset!r}."
+            )
         for side, name in (("a", a), ("b", b)):
             if not isinstance(name, str) or not name.strip():
-                return _error(
+                return tool_error(
                     f"{side} must be the name of a model version, as list_versions "
                     f"gives it, not {name!r}: compare_versions needs both versions. "
                     "When the conversation does not make one clear, ask the user."
                 )
         if a.strip() == b.strip():
-            return _error(
+            return tool_error(
                 f"a and b are the same model version {a.strip()!r}: give two "
                 "different versions to compare."
             )
@@ -549,12 +553,12 @@ def model_tools(
             models: list[ModelStructure] = []
             names: list[str] = []
             for name in (a, b):
-                structure = await asyncio.to_thread(_version_structure, versions, name)
+                structure = await asyncio.to_thread(version_structure, versions, name)
                 if isinstance(structure, dict):
                     return structure
                 model = await asyncio.to_thread(structure.get)
                 if isinstance(model, str):
-                    return _error(model)
+                    return tool_error(model)
                 models.append(model)
                 names.append(structure.version)
             result = queries.compare_versions(
@@ -567,7 +571,7 @@ def model_tools(
             return {"result": render_query_result(result)}
         except Exception:
             logger.exception("The tool compare_versions failed")
-            return _error(
+            return tool_error(
                 "The tool compare_versions failed unexpectedly; try another question."
             )
 
@@ -592,14 +596,14 @@ _NAME_SHOWN = 80
 """Most characters of an unknown version name an error repeats."""
 
 
-def _version_structure(
+def version_structure(
     versions: ChatVersions, version: object
 ) -> ChatStructure | ToolResult:
     """The structure of the version a tool was asked to read, or the error to
     answer: `version` empty means the chat's only version, and is an error when
     the chat has several (no silent default, S1)."""
     if not isinstance(version, str | None):
-        return _error(
+        return tool_error(
             f"version must be the name of a model version, as list_versions gives "
             f"it, not {version!r}."
         )
@@ -612,12 +616,12 @@ def _version_structure(
         names = versions.names()
     except (OSError, ValueError) as e:
         logger.warning("The versions of the chat could not be read: %s", e)
-        return _error(_VERSIONS_UNREADABLE)
+        return tool_error(_VERSIONS_UNREADABLE)
     if wanted:
         shown = wanted if len(wanted) <= _NAME_SHOWN else wanted[:_NAME_SHOWN] + "…"
-        return _error(f"The chat has no model version {shown!r}.", names)
+        return tool_error(f"The chat has no model version {shown!r}.", names)
     if len(names) > 1:
-        return _error(
+        return tool_error(
             "The chat has several model versions: "
             f"{', '.join(f'`{name}`' for name in names)}. Give the one the "
             "question is about as `version`; when the conversation does not make "
@@ -625,7 +629,7 @@ def _version_structure(
         )
     structure = versions.structure(names[0])
     if structure is None:  # its version.json vanished meanwhile
-        return _error(f"The chat has no model version {names[0]!r}.", names)
+        return tool_error(f"The chat has no model version {names[0]!r}.", names)
     return structure
 
 
@@ -638,12 +642,12 @@ async def _answer(
     """What the tool answers: the query's result on `version` as Markdown,
     after the line naming that version, or an error message."""
     try:
-        structure = await asyncio.to_thread(_version_structure, versions, version)
+        structure = await asyncio.to_thread(version_structure, versions, version)
         if isinstance(structure, dict):
             return structure
         model = await asyncio.to_thread(structure.get)
         if isinstance(model, str):
-            return _error(model)
+            return tool_error(model)
         result = query(model)
         if isinstance(result, queries.QueryError):
             return {"result": render_error(result)}
@@ -653,7 +657,7 @@ async def _answer(
         }
     except Exception:
         logger.exception("The tool %s failed", tool)
-        return _error(f"The tool {tool} failed unexpectedly; try another question.")
+        return tool_error(f"The tool {tool} failed unexpectedly; try another question.")
 
 
 def _list_components(
@@ -702,8 +706,8 @@ def _get_component(
         name.strip(),
         index=index_filter,
         offset=page_offset,
-        sort_by=_choice(sort_by) or None,  # type: ignore[arg-type]  # checked there
-        order=_choice(order) or "ascending",  # type: ignore[arg-type]  # checked there
+        sort_by=choice(sort_by) or None,  # type: ignore[arg-type]  # checked there
+        order=choice(order) or "ascending",  # type: ignore[arg-type]  # checked there
     )
 
 
@@ -776,7 +780,7 @@ def _check_scenarios(
         parsed,
         scenarios=count,
         seed=random_seed,
-        distribution=_choice(distribution) or "uniform",
+        distribution=choice(distribution) or "uniform",
         offset=page_offset,
     )
 
@@ -814,7 +818,7 @@ def _scenario_change(
         return queries.QueryError(
             message=f"{where}: mode must be a text, not {mode!r}."
         )
-    mode_name = _MODE_ALIASES.get(mode.strip(), _choice(mode))
+    mode_name = _MODE_ALIASES.get(mode.strip(), choice(mode))
     numbers = change.get("numbers")
     if isinstance(numbers, int | float | str) and not isinstance(numbers, bool):
         numbers = [numbers]
@@ -850,7 +854,7 @@ def _number(value: object) -> float | None:
     return None
 
 
-def _choice(text: str | None) -> str:
+def choice(text: str | None) -> str:
     """A choice an LLM wrote, as the query names it ("Reduced cost" is
     "reduced_cost"); empty for none."""
     return "_".join((text or "").replace("-", " ").casefold().split())
@@ -898,7 +902,9 @@ def _integer(value: object) -> int | None:
     return None
 
 
-def _error(message: str, similar_names: list[str] | None = None) -> ToolResult:
+def tool_error(message: str, similar_names: list[str] | None = None) -> ToolResult:
+    """What a tool answers for an error: `message`, and the similar names to
+    suggest, if any, as Markdown."""
     return {
         "result": render_error(
             queries.QueryError(

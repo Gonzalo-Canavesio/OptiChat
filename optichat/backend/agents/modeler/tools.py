@@ -4,7 +4,7 @@ make_change, the only tool that changes the model (S14)."""
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from google.adk.tools import ToolContext
 from pydantic import TypeAdapter, ValidationError
@@ -13,10 +13,10 @@ from optichat.backend.agents.root.render_queries import render_created_version
 from optichat.backend.agents.root.tools import (
     ChatVersions,
     ToolResult,
-    _choice,
-    _error,
-    _version_structure,
+    choice,
     component_tools,
+    tool_error,
+    version_structure,
 )
 from optichat.modeling import what_if
 from optichat.modeling.changes import InvalidChangeError, ModelChange
@@ -26,7 +26,23 @@ logger = logging.getLogger(__name__)
 
 MAX_FAILED_CHANGES = 3
 """Most failed make_change calls of one modeler run (one change_model call);
-the calls after them are refused, so the modeler stops and reports why."""
+the calls after them are refused, so the modeler stops and reports why. A
+version that could not be created (its solve failed, took too long or its
+process died) ends the attempts at once: no other change can fix it."""
+
+_RETRY = (
+    "No version was created: correct what the error points to and call "
+    "make_change again.\n"
+)
+"""What follows an error the request's changes can fix: an unknown name, index
+or version, a value the change cannot take, a malformed change."""
+
+_STOP = (
+    "No version was created, and no other make_change call can fix this: do not "
+    "call make_change again; answer why no version was created, with this error.\n"
+)
+"""What follows an error no other change can fix: creating the version failed
+(its solve failed, took too long or its process died, or the tool failed)."""
 
 
 class VersionChange(TypedDict):
@@ -54,8 +70,9 @@ def modeler_tools(
     message: each message brings its own, so it is never stored (S2).
 
     `make_change` answers at most MAX_FAILED_CHANGES failed calls per modeler
-    run (one ADK invocation, i.e. one change_model call of root); it refuses
-    any call after them without changing anything.
+    run (one ADK invocation, i.e. one change_model call of root), and none after
+    a version that could not be created; it refuses any call after them without
+    changing anything.
     """
     failures: dict[str, int] = {}
 
@@ -78,9 +95,11 @@ def modeler_tools(
         objective (absolute and relative); when the new version is infeasible
         the text says so. A change that cannot apply (an unknown or immutable
         parameter, a wrong index, a bound the variable's type cannot take, two
-        changes to the same entry) or a failed solve comes back as an error
-        message, and no version is created. After 3 failed calls for one
-        request, it refuses any other call.
+        changes to the same entry) comes back as an error to correct and try
+        again; a version that could not be created (its solve failed or took too
+        long) comes back as an error to report, not to retry. Either way no
+        version is created. After 3 failed calls for one request, or one version
+        that could not be created, it refuses any other call.
 
         Args:
             changes: The changes, applied in order, each an object with "kind"
@@ -103,34 +122,43 @@ def modeler_tools(
         """
         run = tool_context.invocation_id
         if failures.get(run, 0) >= MAX_FAILED_CHANGES:
-            return _error(
-                f"make_change already failed {MAX_FAILED_CHANGES} times for this "
-                "request, so it accepts no more changes: stop, make no other "
-                "attempt, and answer why the change could not be made, with the "
-                "errors it gave."
+            return tool_error(
+                "make_change accepts no more changes for this request: it failed "
+                f"{MAX_FAILED_CHANGES} times, or it could not create a version in a "
+                "way no other call can fix. Stop, make no other attempt, and answer "
+                "why the change could not be made, with the errors it gave."
             )
-        result, created = await _make_change(versions, solver, changes, version)
-        if not created:
+        result, outcome = await _make_change(versions, solver, changes, version)
+        if outcome == "retry":
             failures[run] = failures.get(run, 0) + 1
+            return {"result": result["result"] + _RETRY}
+        if outcome == "stop":
+            failures[run] = MAX_FAILED_CHANGES
+            return {"result": result["result"] + _STOP}
         return result
 
     return [*component_tools(versions), make_change]
 
 
+_Outcome = Literal["created", "retry", "stop"]
+"""How a make_change call ended: it created a version, or failed with an error
+the changes can fix ("retry") or one no other call can fix ("stop")."""
+
+
 async def _make_change(
     versions: ChatVersions, solver: Solver, changes: object, version: object
-) -> tuple[ToolResult, bool]:
-    """What make_change answers, and whether it created a version."""
+) -> tuple[ToolResult, _Outcome]:
+    """What make_change answers, and how the call ended."""
     parsed = _version_changes(changes)
     if isinstance(parsed, dict):
-        return parsed, False
+        return parsed, "retry"
     try:
-        structure = await asyncio.to_thread(_version_structure, versions, version)
+        structure = await asyncio.to_thread(version_structure, versions, version)
         if isinstance(structure, dict):
-            return structure, False
+            return structure, "retry"
         parent = await asyncio.to_thread(structure.get)
-        if isinstance(parent, str):
-            return _error(parent), False
+        if isinstance(parent, str):  # its structure could not be read
+            return tool_error(parent), "stop"
         try:
             created = await asyncio.to_thread(
                 what_if.create_version,
@@ -140,23 +168,25 @@ async def _make_change(
                 solver,
             )
         except InvalidChangeError as e:
-            return _error(str(e)), False
+            return tool_error(str(e)), "retry"
         except FileNotFoundError:  # its structure vanished meanwhile
             return (
-                _error(f"The chat has no model version {structure.version!r}."),
-                False,
+                tool_error(f"The chat has no model version {structure.version!r}."),
+                "retry",
             )
         except what_if.VersionError as e:
-            return _error(str(e)), False
+            return tool_error(str(e)), "stop"
         result = render_created_version(
             created.info, parent.solution.objective_value, created.warnings
         )
-        return {"result": result}, True
+        return {"result": result}, "created"
     except Exception:
         logger.exception("The tool make_change failed")
         return (
-            _error("The tool make_change failed unexpectedly; try another question."),
-            False,
+            tool_error(
+                "The tool make_change failed unexpectedly while creating the version."
+            ),
+            "stop",
         )
 
 
@@ -165,7 +195,7 @@ def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
     error to answer for the first one that is not well formed. Whether they
     apply to the model is create_version's check."""
     if not isinstance(changes, list | tuple) or not changes:
-        return _error(
+        return tool_error(
             "changes must be a list of changes, each an object with kind and the "
             f"fields of its kind, not {changes!r}."
         )
@@ -173,14 +203,14 @@ def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
     for number, change in enumerate(changes, start=1):
         where = f"Change {number}"
         if not isinstance(change, dict):
-            return _error(
+            return tool_error(
                 f"{where} must be an object with kind and the fields of its kind, "
                 f"not {change!r}."
             )
         kind = change.get("kind")
-        kind_name = _choice(kind) if isinstance(kind, str) else None
+        kind_name = choice(kind) if isinstance(kind, str) else None
         if kind_name not in _CHANGE_KINDS:
-            return _error(
+            return tool_error(
                 f"{where}: kind must be one of "
                 f"{', '.join(f'{k!r}' for k in _CHANGE_KINDS)}, not {kind!r}."
             )
@@ -197,5 +227,5 @@ def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
                 f"{'.'.join(map(str, error['loc'][1:])) or 'change'}: {error['msg']}"
                 for error in e.errors()
             )
-            return _error(f"{where} ({kind_name}): {problems}.")
+            return tool_error(f"{where} ({kind_name}): {problems}.")
     return parsed
