@@ -42,8 +42,12 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
     e.g. `binary` still keeps its bounds 0..1 in force, like Pyomo's Binary.
 
     A constraint, or one instance, is deactivated with AMPL's `drop`, which the
-    saved snapshot keeps.
+    saved snapshot keeps. A later data change (`let`, a redeclared variable)
+    makes AMPL take a dropped instance back, so every instance already dropped
+    before this call is dropped again after all the changes, with those this
+    call deactivates.
     """
+    drops = _dropped(model)
     for change in changes:
         match change:
             case ParameterChange():
@@ -55,7 +59,9 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
             case UnfixChange():
                 _instance(model, change.variable, change.index).unfix()
             case DeactivateChange():
-                _constraint(model, change.constraint, change.index).drop()
+                drops.append(_constraint(model, change.constraint, change.index))
+    for dropped in drops:
+        dropped.drop()
 
 
 def _key(index: Index) -> object:
@@ -120,6 +126,19 @@ def _constraint(model: AMPL, name: str, index: Index | None):
         raise ValueError(f"The constraint '{name}' has no instance at {index}.")
     # amplpy's stubs type the key as a tuple, though a label is accepted too
     return constraint[cast(Any, _key(index))]
+
+
+def _dropped(model: AMPL) -> list:
+    """The amplpy instances (a scalar constraint itself) of the model's own
+    constraints that are dropped now."""
+    dropped = []
+    for name, constraint in model.get_constraints():
+        if name.startswith(AUXILIARY_PREFIX):
+            continue
+        for key, instance in constraint.instances():
+            if instance.astatus() == "drop":
+                dropped.append(constraint if key is None else instance)
+    return dropped
 
 
 def _set_bound(model: AMPL, change: BoundChange) -> None:

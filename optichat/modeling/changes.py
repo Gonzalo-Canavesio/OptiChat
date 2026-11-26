@@ -148,7 +148,8 @@ def validate_changes(
     A deactivation names a constraint of the structure, and one of its instances
     or none (every instance): each constraint or instance at most once, never
     the whole constraint and one of its instances, and never every instance one
-    by one (the whole constraint is one change).
+    by one (the whole constraint is one change); and, when the objective is one
+    variable alone, never the last constraint that uses that variable.
 
     Return them with each index written in the structure's own labels (e.g. the
     label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs;
@@ -463,6 +464,7 @@ def _deactivation(
                 f"{_entry_text(name, instance)}: deactivate every instance with "
                 "this change alone."
             )
+        _check_objective_used(structure, name, removed, invalid)
         state.whole = invalid.position
         return change.model_copy(update={"index": None})
     if not constraint.values:
@@ -500,6 +502,35 @@ def _deactivation(
         )
     state.instances[key] = (invalid.position, stored)
     return change.model_copy(update={"index": stored})
+
+
+def _check_objective_used(
+    structure: ModelStructure,
+    name: str,
+    removed: dict[str, _Removed],
+    invalid: _Invalid,
+) -> None:
+    """When the objective is one variable alone, an error if no constraint
+    would use it once the constraint `name` and those the earlier changes
+    remove whole are gone: nothing would tie the objective to the model (GAMS
+    stops the solve, Pyomo and AMPL report a meaningless optimum)."""
+    objective = structure.objective
+    if len(objective.variables) != 1:
+        return
+    variable = objective.variables[0]
+    if objective.expression.strip() != variable:
+        return
+    for constraint in structure.constraints:
+        state = removed.get(constraint.name)
+        gone = constraint.name == name or (
+            state is not None and state.whole is not None
+        )
+        if not gone and variable in constraint.variables:
+            return
+    raise invalid(
+        f"the objective is the variable '{variable}', and without this constraint "
+        "no constraint uses it, so the objective would no longer measure anything."
+    )
 
 
 def _variable_instance(
