@@ -507,8 +507,9 @@ def model_tools(
         - The objective of each version, how solving it ended, and the change
           from `a` to `b` (absolute and relative).
         - What differs in the data: the parameter entries whose value differs
-          (or that only one version stores), and the variable instances whose
-          bounds or fixing differ.
+          (or that only one version stores), the variable instances whose
+          bounds or fixing differ, and the constraints or constraint instances
+          only one version has (e.g. one a change deactivated).
         - What differs in the solution: the variable values that changed
           (largest change first; tiny changes are left out) and the constraint
           instances that became binding in `b` or stopped being binding there.
