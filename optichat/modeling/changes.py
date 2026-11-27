@@ -3,6 +3,7 @@ their validation against the version's structure (odd/tasks/what-if-versions.md,
 T2: S3). Applying them to a real model is each language's job."""
 
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
@@ -21,9 +22,17 @@ from optichat.modeling.queries import (
     _parameter_entry,
     _parameter_named,
     _product,
+    _same_label,
     _similar,
 )
-from optichat.modeling.structure import Index, ModelStructure, Parameter, VariableValue
+from optichat.modeling.structure import (
+    Index,
+    Label,
+    ModelStructure,
+    Parameter,
+    Variable,
+    VariableValue,
+)
 
 
 class _Change(BaseModel):
@@ -85,8 +94,54 @@ class DeactivateChange(_Change):
     constraint, also a scalar one)."""
 
 
+class Binding(_Change):
+    """One quantifier, "for each `name` in `set`" (or "sum over")."""
+
+    name: str
+    """The bound name, which a `Ref` in an index takes, e.g. "t"."""
+    set: str
+    """A one-dimensional set (or set alias) of the model."""
+
+
+class Ref(_Change):
+    """An index position that takes the members of a binding in scope."""
+
+    ref: str
+    """The binding's name."""
+
+
+class Term(_Change):
+    """`coefficient` times one variable instance, or times its sum over sets."""
+
+    coefficient: float
+    variable: str
+    index: tuple[Label | Ref, ...] = ()
+    """One literal label or `Ref` per position; () for a scalar variable."""
+    sum_over: tuple[Binding, ...] = ()
+    """Bindings the term is summed over, e.g. "sum over a in AIRCRAFT"."""
+
+
+class LinearConstraintChange(_Change):
+    """Add a new linear constraint over existing variables, one instance per
+    combination of the `for_each` bindings' members (one alone without them):
+    `sum of terms <sense> rhs`."""
+
+    kind: Literal["linear_constraint"] = "linear_constraint"
+    name: str
+    """The new constraint's name, which no component of the model has."""
+    for_each: tuple[Binding, ...] = ()
+    terms: tuple[Term, ...] = Field(min_length=1)
+    sense: Literal["<=", ">=", "=="]
+    rhs: float
+
+
 ModelChange = Annotated[
-    ParameterChange | BoundChange | FixChange | UnfixChange | DeactivateChange,
+    ParameterChange
+    | BoundChange
+    | FixChange
+    | UnfixChange
+    | DeactivateChange
+    | LinearConstraintChange,
     Field(discriminator="kind"),
 ]
 """One typed change to a model, told apart by its `kind`."""
@@ -151,6 +206,11 @@ def validate_changes(
     by one (the whole constraint is one change); and, when the objective is one
     variable alone, never the last constraint that uses that variable.
 
+    A linear constraint has a name of its own (see `_linear_constraint`), its
+    bindings range over one-dimensional sets of the model, each ref names a
+    binding in scope over the position's set (or a subset or alias of it), and
+    each variable instance it expands to exists.
+
     Return them with each index written in the structure's own labels (e.g. the
     label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs;
     a deactivation of a scalar constraint with the index () gets None.
@@ -160,8 +220,13 @@ def validate_changes(
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
     removed: dict[str, _Removed] = {}
+    added: dict[str, int] = {}
     validated: list[ModelChange] = []
     for position, change in enumerate(changes, start=1):
+        if isinstance(change, LinearConstraintChange):
+            invalid = _Invalid(position, change.name)
+            validated.append(_linear_constraint(structure, change, added, invalid))
+            continue
         if isinstance(change, DeactivateChange):
             entry = _entry_text(change.constraint, change.index or ())
             invalid = _Invalid(position, entry)
@@ -513,6 +578,308 @@ def _deactivation(
         )
     state.instances[key] = (invalid.position, stored)
     return change.model_copy(update={"index": stored})
+
+
+MAX_INSTANCES = 10_000
+"""The most instances a linear constraint may expand to (L77)."""
+MAX_TERMS = 100_000
+"""The most variable instances, over all its instances, a linear constraint may
+expand to (L77)."""
+
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}")
+"""A name every language accepts as is (GAMS allows at most 63 characters)."""
+
+_RESERVED_PREFIX = "optichat_"
+"""Names OptiChat gives its own helper components (casefolded), which the
+structure hides."""
+
+
+def _linear_constraint(
+    structure: ModelStructure,
+    change: LinearConstraintChange,
+    added: dict[str, int],
+    invalid: _Invalid,
+) -> LinearConstraintChange:
+    """`change` checked against the structure and the names the earlier changes
+    of the list add (`added`, which it updates), with its literal labels in the
+    structure's own labels.
+
+    Its expansion is counted before it is checked: at most `MAX_INSTANCES`
+    instances and `MAX_TERMS` variable instances in all. A position whose index
+    set is not a set of the model (a Pyomo implicit set, GAMS's "*") is checked
+    against the labels the variable lists there."""
+    name = change.name
+    if not _NAME.fullmatch(name):
+        raise invalid(
+            f"the name '{name}' is not valid: use a letter followed by letters, "
+            "digits or underscores, at most 63 characters."
+        )
+    if name.casefold().startswith(_RESERVED_PREFIX):
+        raise invalid(
+            f"names starting with '{_RESERVED_PREFIX}' are kept for OptiChat's own "
+            "components; choose another name."
+        )
+    kinds = {component.name: kind for kind, component in _components(structure)}
+    if name in kinds:
+        noun = kinds[name].replace("_", " ")
+        raise invalid(
+            f"the name '{name}' is already a {noun} of the model; give the new "
+            "constraint a name of its own."
+        )
+    if name in added:
+        raise invalid(
+            f"change {added[name]} already adds a constraint named '{name}'; give "
+            "each new constraint a name of its own."
+        )
+    if not math.isfinite(change.rhs):
+        raise invalid(
+            f"the right-hand side must be a finite number, not {change.rhs!r}."
+        )
+    members = _BindingMembers(structure, kinds, invalid)
+    _check_distinct(change.for_each, invalid, "")
+    for_each = {b.name: members(b) for b in change.for_each}
+    instances = math.prod(len(labels) for labels in for_each.values())
+    terms = instances * sum(
+        math.prod(len(members(b)) for b in term.sum_over) for term in change.terms
+    )
+    if instances > MAX_INSTANCES:
+        raise invalid(
+            f"it expands to {instances:,} instances, more than the "
+            f"{MAX_INSTANCES:,} allowed: split it into smaller constraints."
+        )
+    if terms > MAX_TERMS:
+        raise invalid(
+            f"it expands to {terms:,} terms in all, more than the {MAX_TERMS:,} "
+            "allowed: split it into smaller constraints."
+        )
+    used: set[str] = set()
+    checked = tuple(
+        _linear_term(structure, change, number, term, members, used, invalid)
+        for number, term in enumerate(change.terms, start=1)
+    )
+    for binding in change.for_each:
+        if binding.name not in used:
+            raise invalid(
+                f"the binding '{binding.name}' (over {binding.set}) is used by no "
+                "term: use it in an index, or drop it, as the constraint would "
+                "only repeat."
+            )
+    added[name] = invalid.position
+    return change.model_copy(update={"terms": checked})
+
+
+def _check_distinct(bindings: Sequence[Binding], invalid: _Invalid, where: str) -> None:
+    seen: set[str] = set()
+    for binding in bindings:
+        if binding.name in seen:
+            raise invalid(
+                f"{where}the binding name '{binding.name}' is used twice; give "
+                "each binding a name of its own."
+            )
+        seen.add(binding.name)
+
+
+@dataclass
+class _BindingMembers:
+    """The labels a binding ranges over, from its set in the structure."""
+
+    structure: ModelStructure
+    kinds: dict[str, str]
+    invalid: _Invalid
+
+    def __call__(self, binding: Binding) -> tuple[Label, ...]:
+        labels = _set_labels(self.structure, binding.set)
+        if labels is not None:
+            if not labels:
+                raise self.invalid(
+                    f"the binding '{binding.name}' ranges over '{binding.set}', "
+                    "which has no members."
+                )
+            return labels
+        where = f"the binding '{binding.name}' ranges over '{binding.set}'"
+        kind = self.kinds.get(binding.set)
+        if kind == "indexed_set":
+            raise self.invalid(
+                f"{where}, which is an indexed set: a binding ranges over a plain set."
+            )
+        model_set = _declared_set(self.structure, binding.set)
+        if model_set is not None and model_set.members is not None:
+            arity = len(model_set.members[0])
+            raise self.invalid(
+                f"{where}, whose members have {arity} positions: a binding ranges "
+                "over a one-dimensional set."
+            )
+        if model_set is not None:
+            raise self.invalid(f"{where}, which is infinite.")
+        if kind is not None:
+            noun = kind.replace("_", " ")
+            raise self.invalid(
+                f"{where}, which is not a set of the model; its kind is {noun}."
+            )
+        names = [s.name for s in self.structure.sets]
+        names += [a.name for a in self.structure.aliases]
+        raise self.invalid(
+            _message(
+                QueryError(
+                    message=f"{where}, which is not a set of the model.",
+                    similar_names=_similar(binding.set, names),
+                )
+            )
+        )
+
+
+def _declared_set(structure: ModelStructure, name: str):
+    """The set `name` names, through an alias; None if it names no set."""
+    aliases = {a.name: a.alias_of for a in structure.aliases}
+    name = aliases.get(name, name)
+    return next((s for s in structure.sets if s.name == name), None)
+
+
+def _set_labels(structure: ModelStructure, name: str) -> tuple[Label, ...] | None:
+    """The members of the one-dimensional finite set `name` (or of the set an
+    alias `name` names); None if `name` names no such set."""
+    model_set = _declared_set(structure, name)
+    if model_set is None or model_set.members is None:
+        return None
+    if any(len(member) != 1 for member in model_set.members):
+        return None
+    return tuple(member[0] for member in model_set.members)
+
+
+def _linear_term(
+    structure: ModelStructure,
+    change: LinearConstraintChange,
+    number: int,
+    term: Term,
+    members: _BindingMembers,
+    used: set[str],
+    invalid: _Invalid,
+) -> Term:
+    """`term` (the `number`th of `change`) checked: its variable, its index's
+    labels and refs, and every variable instance it expands to; with its literal
+    labels in the structure's labels. Records in `used` the names of the
+    `for_each` bindings its index takes."""
+    where = f"term {number}"
+    if not math.isfinite(term.coefficient):
+        raise invalid(
+            f"{where}: the coefficient must be a finite number, not "
+            f"{term.coefficient!r}."
+        )
+    _check_distinct((*change.for_each, *term.sum_over), invalid, f"{where}: ")
+    variables = {v.name: v for v in structure.variables}
+    name = term.variable
+    if name not in variables:
+        kinds = {c.name: k for k, c in _components(structure)}
+        if name in kinds:
+            noun = kinds[name].replace("_", " ")
+            raise invalid(f"{where}: '{name}' is not a variable; its kind is {noun}.")
+        raise invalid(
+            f"{where}: "
+            + _message(
+                QueryError(
+                    message=f"No variable is named '{name}'.",
+                    similar_names=_similar(name, list(variables)),
+                )
+            )
+        )
+    variable = variables[name]
+    arity = len(variable.values[0].index) if variable.values else None
+    if arity is None:
+        arity = len(variable.index_sets)
+    if len(term.index) != arity:
+        raise invalid(
+            f"{where}: the variable '{name}' has {arity} positions, but the index "
+            f"gives {len(term.index)}: give one label or ref per position."
+        )
+    scope = {b.name: b for b in (*change.for_each, *term.sum_over)}
+    index: list[Label | Ref] = []
+    bound_labels: dict[str, tuple[Label, ...]] = {}
+    for position, label in enumerate(term.index):
+        at = f"{where}, position {position + 1} of '{name}'"
+        labels = _position_labels(structure, variable, position, where, invalid)
+        set_name = variable.index_sets[position] if variable.index_sets else "?"
+        if isinstance(label, Ref):
+            binding = scope.get(label.ref)
+            if binding is None:
+                raise invalid(
+                    f"{at}: the ref '{label.ref}' names no binding in scope "
+                    f"({', '.join(scope) or 'none'})."
+                )
+            bound = members(binding)
+            allowed = _set_labels(structure, set_name) or labels
+            keys = {_index_key((known,)) for known in allowed}
+            if not _same_set(structure, binding.set, set_name) and any(
+                _index_key((member,)) not in keys for member in bound
+            ):
+                among = (
+                    f"in {set_name}"
+                    if _set_labels(structure, set_name) is not None
+                    else f"among the labels of '{name}' there"
+                )
+                raise invalid(
+                    f"{at} is over {set_name}, but the ref '{label.ref}' ranges "
+                    f"over {binding.set}, whose members are not all {among}."
+                )
+            if any(binding.name == b.name for b in change.for_each):
+                used.add(binding.name)
+            index.append(label)
+            bound_labels[binding.name] = bound
+            continue
+        stored = next((known for known in labels if _same_label(known, label)), None)
+        if stored is None:
+            raise invalid(
+                f"{at}: no instance has the label {label!r} there (over {set_name})."
+            )
+        index.append(stored)
+    if variable.values:
+        existing = {_index_key(value.index) for value in variable.values}
+        names = list(bound_labels)
+        for assignment in _combinations(list(bound_labels.values())):
+            labels_of = dict(zip(names, assignment))
+            instance = tuple(
+                labels_of[label.ref] if isinstance(label, Ref) else label
+                for label in index
+            )
+            if _index_key(instance) not in existing:
+                raise invalid(
+                    f"{where}: the variable '{name}' has no instance at {instance}."
+                )
+    return term.model_copy(update={"index": tuple(index)})
+
+
+def _position_labels(
+    structure: ModelStructure,
+    variable: Variable,
+    position: int,
+    where: str,
+    invalid: _Invalid,
+) -> tuple[Label, ...]:
+    """The labels the variable's instances may have at `position`: those it
+    lists, or, when it lists none, the members of the position's set."""
+    if variable.values:
+        return tuple(dict.fromkeys(value.index[position] for value in variable.values))
+    set_name = variable.index_sets[position]
+    labels = _set_labels(structure, set_name)
+    if labels is None:
+        raise invalid(
+            f"{where}: the variable '{variable.name}' lists no instances and its "
+            f"position {position + 1} is over '{set_name}', which is not a set of "
+            "the model, so its labels cannot be checked."
+        )
+    return labels
+
+
+def _same_set(structure: ModelStructure, a: str, b: str) -> bool:
+    """Whether `a` and `b` name the same set, directly or through aliases."""
+    aliases = {alias.name: alias.alias_of for alias in structure.aliases}
+    return aliases.get(a, a) == aliases.get(b, b)
+
+
+def _combinations(choices: Sequence[tuple[Label, ...]]) -> list[Index]:
+    combinations: list[Index] = [()]
+    for labels in choices:
+        combinations = [c + (label,) for c in combinations for label in labels]
+    return combinations
 
 
 def _check_objective_used(
