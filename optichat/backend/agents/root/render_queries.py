@@ -23,6 +23,7 @@ from optichat.modeling.queries import (
     ChangeApplied,
     ComponentList,
     ComponentSummary,
+    ConstraintPresence,
     ConstraintValues,
     EntryRef,
     ExpressionValues,
@@ -291,6 +292,19 @@ def _version_comparison(result: VersionComparison) -> str:
         ("entry", a, b),
         _variable_difference,
     )
+    if result.constraint_presence.total:
+        # Listed only when there are some: the output of versions with the same
+        # constraints stays as it was
+        lines += _comparison_list(
+            "Constraints and instances only one version has",
+            result.constraint_presence,
+            ("entry", a, b),
+            _constraint_presence,
+            note=(
+                "A constraint or instance only one version has, e.g. deactivated "
+                "in the other."
+            ),
+        )
     if not result.solutions_compared:
         sides_status: tuple[tuple[str, TerminationCondition], ...] = (
             (result.a, objective.a_status),
@@ -415,6 +429,18 @@ def _value_change(change: ValueChange) -> list[str]:
         _number(change.a_value),
         _number(change.b_value),
         _number(change.change),
+    ]
+
+
+def _constraint_presence(presence: ConstraintPresence) -> list[str]:
+    if presence.index is None:
+        entry = f"{_code(presence.constraint)} (every instance)"
+    else:
+        entry = _code(_instance_name(presence.constraint, presence.index))
+    return [
+        entry,
+        "present" if presence.in_a else "absent",
+        "present" if presence.in_b else "absent",
     ]
 
 

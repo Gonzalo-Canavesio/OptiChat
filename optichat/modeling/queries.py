@@ -666,6 +666,17 @@ class BindingChange(_Result):
     b_slack: float | None
 
 
+class ConstraintPresence(_Result):
+    """A constraint, or one instance of it, that only one of two versions has
+    (e.g. deactivated in the other)."""
+
+    constraint: str
+    index: Index | None
+    """The instance; None for the whole constraint."""
+    in_a: bool
+    in_b: bool
+
+
 class VersionComparison(_Result):
     """What differs between two versions of a model, from `a` to `b`: the
     objective, the data (parameter entries, variable bounds and fixings) and,
@@ -685,6 +696,10 @@ class VersionComparison(_Result):
     """In `a`'s order, then the entries only `b` stores."""
     variable_data: ListPage[VariableDifference]
     """In `a`'s order, then the instances only `b` has."""
+    constraint_presence: ListPage[ConstraintPresence]
+    """The constraints only one version has, and the instances only one has of
+    a constraint both have (when both list its instances); in `a`'s order, then
+    those only `b` has."""
     values: ListPage[ValueChange]
     """The largest absolute change first."""
     became_binding: ListPage[BindingChange]
@@ -705,6 +720,8 @@ def compare_versions(
     """What differs from the version `a` (named `a_name`) to `b`, each list
     `limit` items from `offset`: the objective; the parameter entries and the
     variable bounds and fixings that differ; and, when both have a solution,
+    the constraints, and instances, only one version has (e.g. deactivated in
+    the other); and, when both have a solution,
     the variable values that changed by more than `VALUE_TOLERANCE` (the
     largest change first) and the constraint instances that became or stopped
     being active (binding). Components are matched by name and entries by
@@ -750,6 +767,7 @@ def compare_versions(
         solutions_compared=solved,
         parameters=page(_parameter_differences(a, b)),
         variable_data=page(_variable_differences(a, b)),
+        constraint_presence=page(_constraint_presence(a, b)),
         values=page(values),
         became_binding=page(became),
         stopped_binding=page(stopped),
@@ -830,6 +848,41 @@ def _variable_differences(
                     VariableDifference(variable=name, index=index, a=a_state, b=b_state)
                 )
     return differences
+
+
+def _constraint_presence(
+    a: ModelStructure, b: ModelStructure
+) -> list[ConstraintPresence]:
+    """The constraints only one version has and, of a constraint both have and
+    both list instances of, the instances only one has."""
+    presence = []
+    in_b = {constraint.name: constraint for constraint in b.constraints}
+    for constraint in a.constraints:
+        other = in_b.pop(constraint.name, None)
+        if other is None:
+            presence.append(
+                ConstraintPresence(
+                    constraint=constraint.name, index=None, in_a=True, in_b=False
+                )
+            )
+            continue
+        if not constraint.values or not other.values:
+            continue  # a version that lists none tells nothing about them
+        for index, in_a, in_b_value in _matched(constraint.values, other.values):
+            if in_a is None or in_b_value is None:
+                presence.append(
+                    ConstraintPresence(
+                        constraint=constraint.name,
+                        index=index,
+                        in_a=in_a is not None,
+                        in_b=in_b_value is not None,
+                    )
+                )
+    presence += [
+        ConstraintPresence(constraint=name, index=None, in_a=False, in_b=True)
+        for name in in_b
+    ]
+    return presence
 
 
 def _value_changes(a: ModelStructure, b: ModelStructure) -> list[ValueChange]:
