@@ -719,14 +719,13 @@ def compare_versions(
 ) -> VersionComparison | QueryError:
     """What differs from the version `a` (named `a_name`) to `b`, each list
     `limit` items from `offset`: the objective; the parameter entries and the
-    variable bounds and fixings that differ; and, when both have a solution,
-    the constraints, and instances, only one version has (e.g. deactivated in
-    the other); and, when both have a solution,
-    the variable values that changed by more than `VALUE_TOLERANCE` (the
-    largest change first) and the constraint instances that became or stopped
-    being active (binding). Components are matched by name and entries by
-    index, so a component only one version has is compared entry by entry
-    against nothing."""
+    variable bounds and fixings that differ; the constraints, and instances,
+    only one version has (e.g. deactivated in the other); and, when both have
+    a solution, the variable values that changed by more than
+    `VALUE_TOLERANCE` (the largest change first) and the constraint instances
+    that became or stopped being active (binding). Components are matched by
+    name and entries by index, so a component only one version has is compared
+    entry by entry against nothing."""
     if error := _check_page(offset, limit):
         return error
     a_value = a.solution.objective_value
@@ -856,9 +855,9 @@ def _constraint_presence(
     """The constraints only one version has and, of a constraint both have and
     both list instances of, the instances only one has."""
     presence = []
-    in_b = {constraint.name: constraint for constraint in b.constraints}
+    b_constraints = {constraint.name: constraint for constraint in b.constraints}
     for constraint in a.constraints:
-        other = in_b.pop(constraint.name, None)
+        other = b_constraints.pop(constraint.name, None)
         if other is None:
             presence.append(
                 ConstraintPresence(
@@ -868,19 +867,19 @@ def _constraint_presence(
             continue
         if not constraint.values or not other.values:
             continue  # a version that lists none tells nothing about them
-        for index, in_a, in_b_value in _matched(constraint.values, other.values):
-            if in_a is None or in_b_value is None:
+        for index, a_value, b_value in _matched(constraint.values, other.values):
+            if a_value is None or b_value is None:
                 presence.append(
                     ConstraintPresence(
                         constraint=constraint.name,
                         index=index,
-                        in_a=in_a is not None,
-                        in_b=in_b_value is not None,
+                        in_a=a_value is not None,
+                        in_b=b_value is not None,
                     )
                 )
     presence += [
         ConstraintPresence(constraint=name, index=None, in_a=False, in_b=True)
-        for name in in_b
+        for name in b_constraints
     ]
     return presence
 

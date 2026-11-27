@@ -151,7 +151,7 @@ class _Slack:
         }
 
 
-def _conditions(definition: gp.Expression) -> list[Any]:
+def definition_conditions(definition: gp.Expression) -> list[Any]:
     """The $ conditions on the left side of an equation's definition."""
     conditions = []
     left = definition.left
@@ -209,7 +209,7 @@ def _relaxable(model: gp.Model) -> list[gp.Equation]:
     return relaxable
 
 
-def _definition(equation: gp.Equation) -> gp.Expression:
+def equation_definition(equation: gp.Equation) -> gp.Expression:
     """The definition of an equation of a model (gp.Model rejects an undefined
     one)."""
     definition = equation._definition
@@ -218,9 +218,9 @@ def _definition(equation: gp.Equation) -> gp.Expression:
     return definition
 
 
-def _relation(equation: gp.Equation) -> gp.Expression:
+def equation_relation(equation: gp.Equation) -> gp.Expression:
     """The relation (lhs =e=/=l=/=g= rhs) of a relaxable equation's definition."""
-    relation = _definition(equation).right
+    relation = equation_definition(equation).right
     if not isinstance(relation, gp.Expression):
         raise TypeError(
             f"The definition of '{equation.name}' has no relation "
@@ -229,10 +229,10 @@ def _relation(equation: gp.Equation) -> gp.Expression:
     return relation
 
 
-def _positions(equation: gp.Equation) -> list[_Position]:
+def equation_positions(equation: gp.Equation) -> list[_Position]:
     if not equation.dimension:
         return []
-    positions = _written_domain(_definition(equation))
+    positions = _written_domain(equation_definition(equation))
     if len(positions) != equation.dimension:
         raise ValueError(
             f"The definition of '{equation.name}' has {len(positions)} index "
@@ -283,10 +283,10 @@ class GamspyElasticModel:
         relaxed_equations = []
         keys: list[ViolationKey] = []
         for number, equation in enumerate(relaxable):
-            definition = _definition(equation)
-            relation = _relation(equation)
-            positions = _positions(equation)
-            conditions = _conditions(definition)
+            definition = equation_definition(equation)
+            relation = equation_relation(equation)
+            positions = equation_positions(equation)
+            conditions = definition_conditions(definition)
             condition = reduce(lambda a, b: a & b, conditions) if conditions else None
             indexes = _instances(
                 container, f"{prefix}_i{number}", equation, positions, condition
@@ -326,7 +326,7 @@ class GamspyElasticModel:
                 domain=equation.domain,
                 description=f"Elastic copy of {equation.name}",
             )
-            _assign(elastic, positions, condition, expression)
+            assign_equation(elastic, positions, condition, expression)
             relaxed_equations.append(elastic)
             keys.extend(
                 ViolationKey(equation.name, index, side)
@@ -423,7 +423,7 @@ class GamspyElasticModel:
             )
 
 
-def _assign(
+def assign_equation(
     equation: gp.Equation,
     positions: list[_Position],
     condition: Any,

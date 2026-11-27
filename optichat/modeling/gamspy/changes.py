@@ -15,11 +15,11 @@ from optichat.modeling.changes import (
     UnfixChange,
 )
 from optichat.modeling.gamspy.diagnosis import (
-    _assign,
-    _conditions,
-    _definition,
-    _positions,
-    _relation,
+    assign_equation,
+    definition_conditions,
+    equation_definition,
+    equation_positions,
+    equation_relation,
 )
 from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 from optichat.modeling.structure import Index
@@ -46,11 +46,12 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     the model to use from then on: `model`, unless a change rebuilt it.
 
     Deactivating a whole equation rebuilds the gp.Model without it, under the
-    same name and with the same OptiChat attributes (assigning `equations` alone
-    would leave the solver using it: odd/reports/structural-probes.md, P2).
+    same name and with the same OptiChat attributes: assigning
+    `model.equations` alone leaves the solver still using the removed equation.
     Deactivating one instance adds it to the set `optichat_off_<equation>` and,
     the first time, defines the equation again only where its instance is not in
-    that set (P1; a sameAs condition would break the rates).
+    that set: a sameAs condition instead makes GAMS abort while computing the
+    rates, which then come back None without any error.
 
     GAMS keeps no fixed flag: fixing sets both bounds to the value. Unfixing an
     instance a FixChange fixed in this same model object (in this call or an
@@ -115,8 +116,13 @@ def _equation(model: gp.Model, name: str) -> gp.Equation:
 def _without_equation(model: gp.Model, name: str) -> gp.Model:
     """`model` rebuilt without the equation `name`. The equations GAMSPy
     generated for it (an objective given as an expression) are left out too: the
-    new model generates its own."""
-    _equation(model, name)
+    new model generates its own.
+
+    The rebuilt model carries the container, name, description, equations,
+    problem, sense, objective, limited variables and the OptiChat attributes.
+    It deliberately does not carry `matches` nor `external_module`: MCP and
+    external-module models are not supported."""
+    _equation(model, name)  # raises if the model has no such equation
     autogen = set(model._autogen_symbols)
     rebuilt = gp.Model(
         model.container,
@@ -155,10 +161,16 @@ def _without_instance(model: gp.Model, name: str, index: Index) -> None:
         records=[labels],
         description=f"Instances of {name} left out by OptiChat",
     )
-    positions = _positions(equation)
-    conditions = [*_conditions(_definition(equation)), ~off[*positions]]
-    _assign(
-        equation, positions, reduce(lambda a, b: a & b, conditions), _relation(equation)
+    positions = equation_positions(equation)
+    conditions = [
+        *definition_conditions(equation_definition(equation)),
+        ~off[*positions],
+    ]
+    assign_equation(
+        equation,
+        positions,
+        reduce(lambda a, b: a & b, conditions),
+        equation_relation(equation),
     )
 
 

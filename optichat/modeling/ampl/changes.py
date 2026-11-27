@@ -130,14 +130,20 @@ def _constraint(model: AMPL, name: str, index: Index | None):
 
 def _dropped(model: AMPL) -> list:
     """The amplpy instances (a scalar constraint itself) of the model's own
-    constraints that are dropped now."""
+    constraints that are dropped now. Each constraint's statuses come in one
+    read (`name.astatus`), as the structure reads them, not one per instance."""
     dropped = []
     for name, constraint in model.get_constraints():
         if name.startswith(AUXILIARY_PREFIX):
             continue
-        for key, instance in constraint.instances():
-            if instance.astatus() == "drop":
-                dropped.append(constraint if key is None else instance)
+        arity = constraint.indexarity()
+        for row in model.get_data(f"{name}.astatus").to_list():
+            row = row if isinstance(row, tuple) else (row,)
+            if row[arity] != "drop":
+                continue
+            key = row[0] if arity == 1 else tuple(row[:arity])
+            # amplpy's stubs type the key as a tuple, though a label is accepted
+            dropped.append(constraint[cast(Any, key)] if arity else constraint)
     return dropped
 
 

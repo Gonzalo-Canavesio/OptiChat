@@ -450,6 +450,11 @@ def _deactivation(
             f"{noun} is indexed (over {over}): give the index of one instance, one "
             "label per position, or omit the index to deactivate every instance."
         )
+    elif any(label == "*" for label in index):
+        raise invalid(
+            "the index names one instance: give one label at every position, "
+            "without '*', or omit the index to deactivate every instance."
+        )
     state = removed.setdefault(name, _Removed())
     if index is None:
         if state.whole is not None:
@@ -484,6 +489,12 @@ def _deactivation(
     if not found.selected:
         hint = found.paging.get("hint") or ""
         raise invalid(f"{noun} has no instance at {tuple(index)}. {hint}".strip())
+    if len(found.selected) > 1:
+        matched = ", ".join(repr(value.index) for value in found.selected)
+        raise invalid(
+            f"the index {tuple(index)} matches {len(found.selected)} instances of "
+            f"'{name}' ({matched}), not one."
+        )
     stored = found.selected[0].index
     key = _index_key(stored)
     if state.whole is not None:
