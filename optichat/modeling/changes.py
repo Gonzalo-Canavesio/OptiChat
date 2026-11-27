@@ -652,6 +652,11 @@ def _linear_constraint(
             f"it expands to {terms:,} terms in all, more than the {MAX_TERMS:,} "
             "allowed: split it into smaller constraints."
         )
+    if all(term.coefficient == 0 for term in change.terms):
+        raise invalid(
+            "every coefficient is 0, so the constraint has no variable: give at "
+            "least one term a coefficient other than 0."
+        )
     used: set[str] = set()
     checked = tuple(
         _linear_term(structure, change, number, term, members, used, invalid)
@@ -806,20 +811,24 @@ def _linear_term(
                     f"({', '.join(scope) or 'none'})."
                 )
             bound = members(binding)
-            allowed = _set_labels(structure, set_name) or labels
-            keys = {_index_key((known,)) for known in allowed}
-            if not _same_set(structure, binding.set, set_name) and any(
-                _index_key((member,)) not in keys for member in bound
-            ):
-                among = (
-                    f"in {set_name}"
-                    if _set_labels(structure, set_name) is not None
-                    else f"among the labels of '{name}' there"
-                )
-                raise invalid(
-                    f"{at} is over {set_name}, but the ref '{label.ref}' ranges "
-                    f"over {binding.set}, whose members are not all {among}."
-                )
+            if _declared_set(structure, set_name) is not None:
+                # GAMS accepts only the set, an alias or a subset declared within
+                # it, whatever its members (GAMSPy ValidationError, probe
+                # 2026-12-01)
+                if not _within(structure, binding.set, set_name):
+                    raise invalid(
+                        f"{at} is over {set_name}, but the ref '{label.ref}' "
+                        f"ranges over {binding.set}, which is not {set_name}, an "
+                        "alias of it, nor a set declared within it."
+                    )
+            else:
+                keys = {_index_key((known,)) for known in labels}
+                if any(_index_key((member,)) not in keys for member in bound):
+                    raise invalid(
+                        f"{at} is over {set_name}, but the ref '{label.ref}' "
+                        f"ranges over {binding.set}, whose members are not all "
+                        f"among the labels of '{name}' there."
+                    )
             if any(binding.name == b.name for b in change.for_each):
                 used.add(binding.name)
             index.append(label)
@@ -867,6 +876,21 @@ def _position_labels(
             "the model, so its labels cannot be checked."
         )
     return labels
+
+
+def _within(structure: ModelStructure, name: str, superset: str) -> bool:
+    """Whether the set `name` is `superset`, an alias of it, or a set declared
+    within it, directly or through other sets (each one-dimensional)."""
+    seen: set[str] = set()
+    model_set = _declared_set(structure, name)
+    while model_set is not None and model_set.name not in seen:
+        if _same_set(structure, model_set.name, superset):
+            return True
+        seen.add(model_set.name)
+        if len(model_set.domain) != 1:
+            return False
+        model_set = _declared_set(structure, model_set.domain[0])
+    return False
 
 
 def _same_set(structure: ModelStructure, a: str, b: str) -> bool:
