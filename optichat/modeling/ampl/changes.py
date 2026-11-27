@@ -1,6 +1,7 @@
 """Applying typed model changes (optichat/modeling/changes.py) to an AMPL model
 (T4 of odd/tasks/ampl-language.md, S5)."""
 
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,11 +13,14 @@ from optichat.modeling.changes import (
     BoundChange,
     DeactivateChange,
     FixChange,
+    LinearConstraintChange,
     ModelChange,
     ParameterChange,
+    Ref,
+    Term,
     UnfixChange,
 )
-from optichat.modeling.structure import Index
+from optichat.modeling.structure import Index, Label
 
 AUXILIARY_PREFIX = "_optichat_"
 """The start of the names of the parameters apply_changes adds to a model to
@@ -46,6 +50,9 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
     makes AMPL take a dropped instance back, so every instance already dropped
     before this call is dropped again after all the changes, with those this
     call deactivates.
+
+    A linear constraint is declared with `subject to`, indexed over its
+    `for_each` sets, with a `sum` over each term's `sum_over` sets.
     """
     drops = _dropped(model)
     for change in changes:
@@ -60,6 +67,8 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
                 _instance(model, change.variable, change.index).unfix()
             case DeactivateChange():
                 drops.append(_constraint(model, change.constraint, change.index))
+            case LinearConstraintChange():
+                _add_linear_constraint(model, change)
     for dropped in drops:
         dropped.drop()
 
@@ -145,6 +154,104 @@ def _dropped(model: AMPL) -> list:
             # amplpy's stubs type the key as a tuple, though a label is accepted
             dropped.append(constraint[cast(Any, key)] if arity else constraint)
     return dropped
+
+
+def _add_linear_constraint(model: AMPL, change: LinearConstraintChange) -> None:
+    """Declare `change` in `model`: `subject to <name> {<t> in <set>, ...}:
+    <terms> <sense> <rhs>;`. The names (validated by validate_changes) and the
+    model's set and variable names are written as they are; a binding's name is
+    its dummy when it is a plain name the model does not use and AMPL does not
+    reserve, otherwise one of OptiChat's own (`_optichat_i<n>`); labels are
+    written as AMPL literals."""
+    taken = {
+        name
+        for entities in (
+            model.get_sets(),
+            model.get_parameters(),
+            model.get_variables(),
+            model.get_constraints(),
+            model.get_objectives(),
+        )
+        for name, _ in entities
+    }
+    dummies: dict[str, str] = {}
+    numbers = itertools.count(1)
+
+    def indexing(bindings) -> str:
+        items = []
+        for binding in bindings:
+            dummy = binding.name
+            if (
+                not _DUMMY.fullmatch(dummy)
+                or dummy in taken
+                or dummy.casefold() in _RESERVED
+            ):
+                dummy = f"{AUXILIARY_PREFIX}i{next(numbers)}"
+            dummies[binding.name] = dummy
+            items.append(f"{dummy} in {binding.set}")
+        return "{" + ", ".join(items) + "}" if items else ""
+
+    over = indexing(change.for_each)
+    body = ""
+    for number, term in enumerate(change.terms):
+        text = _term_text(term, dummies, indexing)
+        if number == 0:
+            body = f"-{text}" if term.coefficient < 0 else text
+        else:
+            body += f" - {text}" if term.coefficient < 0 else f" + {text}"
+    sense = "=" if change.sense == "==" else change.sense
+    statement = f"subject to {change.name}{over}: {body} {sense} {_number(change.rhs)};"
+    try:
+        model.eval(statement)
+    except Exception as e:  # amplpy raises several kinds; none should pass silently
+        raise ValueError(
+            f"The constraint '{change.name}' cannot be added to the AMPL model: {e}"
+        ) from e
+
+
+_DUMMY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+_RESERVED = frozenset(
+    {
+        "all", "and", "binary", "by", "check", "complements", "contains",
+        "cross", "current", "default", "diff", "dimen", "div", "else",
+        "environ", "exists", "forall", "if", "in", "infinity", "initial",
+        "inout", "integer", "inter", "less", "local", "logical", "max", "maximize",
+        "min", "minimize", "mod", "not", "option", "or", "out", "param", "prod",
+        "set", "setof", "subject", "subj", "suffix", "sum", "symbolic",
+        "symdiff", "table", "then", "to", "union", "until", "var", "while",
+        "within",
+    }
+)  # fmt: skip
+"""AMPL's reserved words (casefolded) and others a dummy should not be, which
+a binding's name is never written as: it gets a dummy of OptiChat's own."""
+
+
+def _term_text(term: Term, dummies: dict[str, str], indexing) -> str:
+    """`term` in AMPL without the sign of its coefficient (the caller adds or
+    subtracts it): `<size> * <variable>[<index>]`, the size left out when it is
+    1, inside a `sum` over its `sum_over` sets if it has any."""
+    over = indexing(term.sum_over)
+    index = [
+        dummies[label.ref] if isinstance(label, Ref) else _literal(label)
+        for label in term.index
+    ]
+    text = f"{term.variable}[{', '.join(index)}]" if index else term.variable
+    size = abs(term.coefficient)
+    if size != 1:
+        text = f"{_number(size)} * {text}"
+    return f"(sum {over} {text})" if over else text
+
+
+def _number(value: float) -> str:
+    return repr(float(value))
+
+
+def _literal(label: Label) -> str:
+    """`label` as an AMPL literal: a number as a number, a text quoted, with its
+    quotes doubled."""
+    if isinstance(label, str):
+        return "'" + label.replace("'", "''") + "'"
+    return repr(label)
 
 
 def _set_bound(model: AMPL, change: BoundChange) -> None:

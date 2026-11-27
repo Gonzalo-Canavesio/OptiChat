@@ -7,11 +7,15 @@ from types import EllipsisType
 import gamspy as gp
 
 from optichat.modeling.changes import (
+    Binding,
     BoundChange,
     DeactivateChange,
     FixChange,
+    LinearConstraintChange,
     ModelChange,
     ParameterChange,
+    Ref,
+    Term,
     UnfixChange,
 )
 from optichat.modeling.gamspy.diagnosis import (
@@ -32,6 +36,11 @@ before: GAMS has no unfix, so UnfixChange puts them back."""
 _ATTRIBUTES = "_optichat_"
 """The start of the names of the attributes OptiChat keeps on a gp.Model (as
 _BOUNDS_BEFORE_FIX), which a rebuilt model carries over."""
+
+_ALIAS = f"{HELPER_PREFIX}alias"
+"""The start of the name of an alias a LinearConstraintChange adds when one of
+its bindings ranges over a set an earlier binding of the same constraint
+already indexes: `optichat_alias<n>`, the first free number."""
 
 _OFF = f"{HELPER_PREFIX}off_"
 """The start of the name of the set, one per equation, of the instances of that
@@ -59,6 +68,10 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     code fixed gets the default bounds of its variable's type (e.g. 0..+inf for
     a positive variable, -inf..+inf for a free one, 0..1 for a binary one), as
     what it had before is not known.
+
+    A linear constraint is a new equation over its `for_each` sets, its sums
+    over their `sum_over` sets (gp.Sum), and the model is rebuilt with it, as
+    for a deactivation.
     """
     container = model.container
     for change in changes:
@@ -67,6 +80,8 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
                 model = _without_equation(model, change.constraint)
             case DeactivateChange():
                 _without_instance(model, change.constraint, change.index or ())
+            case LinearConstraintChange():
+                model = _with_linear_constraint(model, change)
             case ParameterChange():
                 parameter = _symbol(container, change.parameter, gp.Parameter)
                 labels = _labels(change.index)
@@ -114,23 +129,26 @@ def _equation(model: gp.Model, name: str) -> gp.Equation:
 
 
 def _without_equation(model: gp.Model, name: str) -> gp.Model:
-    """`model` rebuilt without the equation `name`. The equations GAMSPy
-    generated for it (an objective given as an expression) are left out too: the
-    new model generates its own.
-
-    The rebuilt model carries the container, name, description, equations,
-    problem, sense, objective, limited variables and the OptiChat attributes.
-    It deliberately does not carry `matches` nor `external_module`: MCP and
-    external-module models are not supported."""
+    """`model` rebuilt without the equation `name` (see _rebuilt)."""
     _equation(model, name)  # raises if the model has no such equation
+    return _rebuilt(model, [e for e in model.equations if e.name != name])
+
+
+def _rebuilt(model: gp.Model, equations: list[gp.Equation]) -> gp.Model:
+    """`model` rebuilt with `equations`. The equations GAMSPy generated for it
+    (an objective given as an expression) are left out: the new model generates
+    its own.
+
+    The rebuilt model carries the container, name, description, problem, sense,
+    objective, limited variables and the OptiChat attributes. It deliberately
+    does not carry `matches` nor `external_module`: MCP and external-module
+    models are not supported."""
     autogen = set(model._autogen_symbols)
     rebuilt = gp.Model(
         model.container,
         name=model.name,
         description=model.description,
-        equations=[
-            e for e in model.equations if e.name != name and e.name not in autogen
-        ],
+        equations=[e for e in equations if e.name not in autogen],
         problem=model.problem,
         sense=model.sense,
         objective=model._objective,
@@ -140,6 +158,94 @@ def _without_equation(model: gp.Model, name: str) -> gp.Model:
         if attribute.startswith(_ATTRIBUTES):
             setattr(rebuilt, attribute, value)
     return rebuilt
+
+
+def _with_linear_constraint(
+    model: gp.Model, change: LinearConstraintChange
+) -> gp.Model:
+    """`model` rebuilt with `change` as a new equation, declared over the
+    `for_each` sets in order and defined with each binding as a GAMS index: its
+    set, or an alias of it (`optichat_alias<n>`) when an earlier binding of the
+    constraint already indexes that set."""
+    container = model.container
+    if change.name in container.data:
+        raise ValueError(f"The model already has a symbol named '{change.name}'.")
+    indexes = _Indexes(container)
+    domain = [_set(container, binding) for binding in change.for_each]
+    scope = {binding.name: indexes.of(binding) for binding in change.for_each}
+    first, *others = change.terms
+    body = _term_expression(container, first, scope, indexes)
+    if first.coefficient < 0:
+        body = -body
+    for term in others:
+        part = _term_expression(container, term, scope, indexes)
+        body = body - part if term.coefficient < 0 else body + part
+    match change.sense:
+        case "<=":
+            relation = body <= change.rhs
+        case ">=":
+            relation = body >= change.rhs
+        case _:
+            relation = body == change.rhs
+    equation = gp.Equation(container, change.name, domain=domain or None)
+    positions = [scope[binding.name] for binding in change.for_each]
+    assign_equation(equation, positions, None, relation)
+    return _rebuilt(model, [*model.equations, equation])
+
+
+def _set(container: gp.Container, binding: Binding) -> gp.Set | gp.Alias:
+    symbol = container.data.get(binding.set)
+    if not isinstance(symbol, gp.Set | gp.Alias):
+        raise ValueError(f"The model has no set named '{binding.set}'.")
+    return symbol
+
+
+class _Indexes:
+    """The GAMS index of each binding of one constraint: its set the first time
+    the set indexes it, an alias of it after."""
+
+    def __init__(self, container: gp.Container) -> None:
+        self.container = container
+        self.used: set[str] = set()
+
+    def of(self, binding: Binding) -> gp.Set | gp.Alias:
+        symbol = _set(self.container, binding)
+        root = symbol.alias_with if isinstance(symbol, gp.Alias) else symbol
+        if symbol.name not in self.used:
+            self.used.add(symbol.name)
+            return symbol
+        number = 1
+        while f"{_ALIAS}{number}" in self.container.data:
+            number += 1
+        return gp.Alias(self.container, f"{_ALIAS}{number}", alias_with=root)
+
+
+def _term_expression(
+    container: gp.Container,
+    term: Term,
+    scope: dict[str, gp.Set | gp.Alias],
+    indexes: _Indexes,
+):
+    """`term` without the sign of its coefficient (the caller adds or subtracts
+    it) as a GAMSPy expression, with the bindings in `scope` (and its own
+    `sum_over` ones) as GAMS indexes and its literal labels as GAMS labels."""
+    variable = _symbol(container, term.variable, gp.Variable)
+    sums = {binding.name: indexes.of(binding) for binding in term.sum_over}
+    names = {**scope, **sums}
+    index = [
+        names[label.ref] if isinstance(label, Ref) else str(label)
+        for label in term.index
+    ]
+    if len(index) != variable.dimension:
+        raise ValueError(
+            f"The variable '{term.variable}' has {variable.dimension} positions, "
+            f"not {len(index)}."
+        )
+    instance = variable[*index] if index else variable
+    if sums:
+        instance = gp.Sum(list(sums.values()), instance)
+    size = abs(term.coefficient)
+    return instance if size == 1 else size * instance
 
 
 def _without_instance(model: gp.Model, name: str, index: Index) -> None:

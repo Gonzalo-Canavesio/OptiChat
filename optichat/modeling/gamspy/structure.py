@@ -243,6 +243,10 @@ def _equation_index_sets(symbol: gp.Equation) -> tuple[str, ...]:
     for position, declared_name in zip(positions, declared, strict=True):
         if isinstance(position, str):
             names.append(declared_name)  # a fixed label: keep the declared set
+        elif isinstance(position, gp.Alias) and position.name.startswith(HELPER_PREFIX):
+            # OptiChat's own alias (a linear constraint over one set twice):
+            # the set it aliases
+            names.append(position.alias_with.name)
         elif isinstance(position, (gp.Set, gp.Alias)):
             names.append(position.name)
         else:
@@ -268,8 +272,10 @@ def _sets(container: gp.Container) -> Iterable[ModelSet]:
 
 def _aliases(container: gp.Container) -> Iterable[SetAlias]:
     for symbol in container.getAliases():
-        if isinstance(symbol, gp.UniverseAlias):
-            continue
+        if isinstance(symbol, gp.UniverseAlias) or symbol.name.startswith(
+            HELPER_PREFIX
+        ):
+            continue  # OptiChat's, e.g. for a linear constraint over a set twice
         yield SetAlias(
             name=symbol.name,
             doc=symbol.description or "",
