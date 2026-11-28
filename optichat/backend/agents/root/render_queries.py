@@ -6,11 +6,15 @@ from optichat.backend.agents.illustrator.render import (
     parameter_note,
 )
 from optichat.modeling.changes import (
+    Binding,
     BoundChange,
     DeactivateChange,
     FixChange,
+    LinearConstraintChange,
     ModelChange,
     ParameterChange,
+    Ref,
+    Term,
     UnfixChange,
 )
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
@@ -472,6 +476,46 @@ def _change(change: ModelChange) -> str:
         case DeactivateChange():
             entry = _code(_instance_name(change.constraint, change.index or ()))
             return f"{entry} deactivated"
+        case LinearConstraintChange():
+            return f"{_code(change.name)} added: {_code(_linear_formula(change))}"
+    return f"{change.kind} change"
+
+
+def _linear_formula(change: LinearConstraintChange) -> str:
+    """The new constraint as a reader writes it, e.g. `for each t in W:
+    start[A, t] - start[B, t] <= 0.0`, a sum as `sum over a in P of land[a,
+    r1]` (in parentheses unless it is the whole left side)."""
+    alone = len(change.terms) == 1
+    left = ""
+    for number, term in enumerate(change.terms):
+        coefficient = term.coefficient
+        if number == 0:
+            sign = "-" if coefficient < 0 else ""
+        else:
+            sign = " - " if coefficient < 0 else " + "
+        left += sign + _linear_term(term, alone)
+    formula = f"{left} {change.sense} {_number(change.rhs)}"
+    if not change.for_each:
+        return formula
+    return f"for each {_bindings(change.for_each)}: {formula}"
+
+
+def _linear_term(term: Term, alone: bool) -> str:
+    """`term` without its sign: `x[a]`, `2.0 * x[a]`, or a sum."""
+    index = tuple(
+        label.ref if isinstance(label, Ref) else _label(label) for label in term.index
+    )
+    text = _instance_name(term.variable, index)
+    size = abs(term.coefficient)
+    if term.sum_over:
+        text = f"sum over {_bindings(term.sum_over)} of {text}"
+        if not alone or size != 1:
+            text = f"({text})"
+    return text if size == 1 else f"{_number(size)} * {text}"
+
+
+def _bindings(bindings: Sequence[Binding]) -> str:
+    return ", ".join(f"{b.name} in {b.set}" for b in bindings)
 
 
 def _component_list(result: ComponentList) -> str:

@@ -39,6 +39,11 @@ most"), set that bound of the variable instead.
 - To free a variable fixed in an earlier version, use an "unfix" change.
 - A request to remove or drop a constraint, or one instance of it (e.g. "what if \
 there were no calorie requirement?"), is a "deactivate" change.
+- A request to add a new linear constraint over existing variables (a gap \
+between two starts, at most a total, the same rule for each week) is a \
+"linear_constraint" change, quantified with "for_each" and "sum_over" over sets \
+of the model. Arithmetic on indexes (t+1), conditions, or parameters as \
+coefficients are not expressible yet.
 - A fix for an infeasible version is the change the request gives: apply it as \
 given, nothing else.
 - Give every change of the request in one make_change call.

@@ -45,6 +45,22 @@ _STOP = (
 (its solve failed, took too long or its process died, or the tool failed)."""
 
 
+class VersionBinding(TypedDict):
+    """One quantifier of a linear constraint: "for each `name` in `set`"."""
+
+    name: str
+    set: str
+
+
+class VersionTerm(TypedDict):
+    """One term of a linear constraint, as an LLM writes it."""
+
+    coefficient: float
+    variable: str
+    index: NotRequired[list[str | dict[str, str]]]
+    sum_over: NotRequired[list[VersionBinding]]
+
+
 class VersionChange(TypedDict):
     """One change to a model version, as an LLM writes it for make_change:
     `kind` and the fields of that kind (optichat/modeling/changes.py)."""
@@ -56,9 +72,21 @@ class VersionChange(TypedDict):
     index: NotRequired[list[str]]
     side: NotRequired[str]
     value: NotRequired[float | None]
+    name: NotRequired[str]
+    for_each: NotRequired[list[VersionBinding]]
+    terms: NotRequired[list[VersionTerm]]
+    sense: NotRequired[str]
+    rhs: NotRequired[float]
 
 
-_CHANGE_KINDS = ("parameter", "bound", "fix", "unfix", "deactivate")
+_CHANGE_KINDS = (
+    "parameter",
+    "bound",
+    "fix",
+    "unfix",
+    "deactivate",
+    "linear_constraint",
+)
 _MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
 
 
@@ -121,6 +149,18 @@ def modeler_tools(
                 (its exact name) and, to remove only one instance, "index" (one
                 label per index set);
                 omit "index" to remove every instance.
+                "linear_constraint": add a new linear constraint over existing
+                variables: "name" (new, letters, digits, underscores),
+                "for_each" (optional, quantifiers, each {"name": "t", "set":
+                "W"}, one instance per combination of their members), "terms"
+                (each {"coefficient", "variable", "index", "sum_over"}: in
+                "index" a label, or {"ref": "t"} for a quantifier's member;
+                "sum_over" optional, quantifiers the term is summed over),
+                "sense" ("<=", ">=" or "=="), "rhs" (a number). E.g. "for each
+                week t: start[A, t] <= start[B, t]" is for_each [{"name": "t",
+                "set": "W"}], terms [{"coefficient": 1, "variable": "start",
+                "index": ["A", {"ref": "t"}]}, {"coefficient": -1, "variable":
+                "start", "index": ["B", {"ref": "t"}]}], sense "<=", rhs 0.
                 No "*" in an index: each change names one entry; give one
                 change per entry, at most one per entry and side.
             version: The model version to change, as the request gives it
@@ -220,12 +260,13 @@ def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
                 f"{where}: kind must be one of "
                 f"{', '.join(f'{k!r}' for k in _CHANGE_KINDS)}, not {kind!r}."
             )
-        fields = {**change, "kind": kind_name}
-        index = fields.get("index")
-        if index is None:
-            fields.pop("index", None)
-        elif isinstance(index, str | int | float) and not isinstance(index, bool):
-            fields["index"] = [index]
+        fields = _with_index_list({**change, "kind": kind_name})
+        terms = fields.get("terms")
+        if isinstance(terms, list):
+            fields["terms"] = [
+                _with_index_list(term) if isinstance(term, dict) else term
+                for term in terms
+            ]
         try:
             parsed.append(_MODEL_CHANGE.validate_python(fields))
         except ValidationError as e:
@@ -235,3 +276,15 @@ def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
             )
             return tool_error(f"{where} ({kind_name}): {problems}.")
     return parsed
+
+
+def _with_index_list(fields: dict) -> dict:
+    """`fields` with its "index" as a list: a label or ref alone becomes a list
+    of it, and a null index is left out."""
+    fields = dict(fields)
+    index = fields.get("index")
+    if index is None:
+        fields.pop("index", None)
+    elif isinstance(index, str | int | float | dict) and not isinstance(index, bool):
+        fields["index"] = [index]
+    return fields
