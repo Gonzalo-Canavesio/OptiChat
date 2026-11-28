@@ -26,6 +26,7 @@ from optichat.modeling.queries import (
     _similar,
 )
 from optichat.modeling.structure import (
+    Constraint,
     Index,
     Label,
     ModelStructure,
@@ -135,13 +136,31 @@ class LinearConstraintChange(_Change):
     rhs: float
 
 
+class RelaxChange(_Change):
+    """Let a constraint, or one instance of it, give way at a penalty: each of
+    its limits gets a nonnegative slack, and the objective pays `penalty` per
+    unit of slack, so solving finds the cheapest way the limit gives way (e.g.
+    the minimum change that makes an infeasible model feasible)."""
+
+    kind: Literal["relax"] = "relax"
+    constraint: str
+    """Name of the constraint."""
+    index: Index | None = None
+    """The instance, one label per position; None for every instance (the whole
+    constraint, also a scalar one)."""
+    penalty: float = 1000.0
+    """What the objective pays per unit a limit gives way, above 0; added to a
+    minimized objective, subtracted from a maximized one."""
+
+
 ModelChange = Annotated[
     ParameterChange
     | BoundChange
     | FixChange
     | UnfixChange
     | DeactivateChange
-    | LinearConstraintChange,
+    | LinearConstraintChange
+    | RelaxChange,
     Field(discriminator="kind"),
 ]
 """One typed change to a model, told apart by its `kind`."""
@@ -206,6 +225,14 @@ def validate_changes(
     by one (the whole constraint is one change); and, when the objective is one
     variable alone, never the last constraint that uses that variable.
 
+    A relaxation names a constraint of the structure that the solver enforces,
+    and one of its instances or none (every instance), with a finite penalty
+    above 0: each constraint or instance at most once, never the whole
+    constraint and one of its instances, never one an earlier change of the
+    list deactivates or adds. When the constraint lists no instances (GAMS
+    after an infeasible stop), the index is checked against the members of its
+    index sets.
+
     A linear constraint has a name of its own (see `_linear_constraint`), its
     bindings range over one-dimensional sets of the model, each ref names a
     binding in scope over the position's set (or a subset or alias of it), and
@@ -220,6 +247,7 @@ def validate_changes(
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
     removed: dict[str, _Removed] = {}
+    relaxed: dict[str, _Removed] = {}
     # The change adding each new constraint, and its name, by casefolded name
     added: dict[str, tuple[int, str]] = {}
     validated: list[ModelChange] = []
@@ -232,6 +260,13 @@ def validate_changes(
             entry = _entry_text(change.constraint, change.index or ())
             invalid = _Invalid(position, entry)
             validated.append(_deactivation(structure, change, removed, invalid))
+            continue
+        if isinstance(change, RelaxChange):
+            entry = _entry_text(change.constraint, change.index or ())
+            invalid = _Invalid(position, entry)
+            validated.append(
+                _relaxation(structure, change, removed, relaxed, added, invalid)
+            )
             continue
         if isinstance(change, ParameterChange):
             name = change.parameter
@@ -370,10 +405,24 @@ def change_warnings(
 
     A variable whose instances have different domains gives no warning, as the
     structure does not say which instance has which.
+
+    A relaxation warns when its penalty is smaller than the size of the dual of
+    an instance it relaxes: the objective then gains more per unit that limit
+    gives way than the penalty costs, so the solver relaxes it although the
+    model can meet it. The dual is that exact gain; the objective's own
+    coefficients cannot be compared, as the structure keeps the objective only
+    as text (no coefficient per variable), and a coefficient is per unit of a
+    variable, not of the limit. Without duals (a MIP, a model without a
+    solution, e.g. an infeasible one) it cannot tell, and gives no warning.
     """
     variables = {v.name: v for v in structure.variables}
     warnings: list[str] = []
     for position, change in enumerate(changes, start=1):
+        if isinstance(change, RelaxChange):
+            warning = _penalty_warning(structure, position, change)
+            if warning is not None:
+                warnings.append(warning)
+            continue
         if not isinstance(change, BoundChange):
             continue
         variable = variables.get(change.variable)
@@ -398,6 +447,42 @@ def change_warnings(
             f"not {asked}, because its domain {domain} keeps it {sign} {kept:g}."
         )
     return tuple(warnings)
+
+
+def _penalty_warning(
+    structure: ModelStructure, position: int, change: RelaxChange
+) -> str | None:
+    """The warning about `change` (see change_warnings), None if none applies."""
+    if not structure.has_duals:
+        return None
+    constraint = next(
+        (c for c in structure.constraints if c.name == change.constraint), None
+    )
+    if constraint is None:
+        return None
+    values = [
+        value
+        for value in constraint.values
+        if value.dual is not None
+        and (
+            change.index is None or _index_key(value.index) == _index_key(change.index)
+        )
+    ]
+    if not values:
+        return None
+    largest = max(values, key=lambda value: abs(value.dual or 0.0))
+    dual = largest.dual or 0.0
+    if abs(dual) <= change.penalty:
+        return None
+    entry = _entry_text(change.constraint, change.index or ())
+    instance = _entry_text(change.constraint, largest.index)
+    return (
+        f"Change {position} ({entry}): the dual of {instance} is {dual:g}, larger "
+        f"in size than the penalty {change.penalty:g}: each unit that limit gives "
+        "way gains the objective more than the penalty costs, so the solver will "
+        "relax it even though the model can meet it; give a penalty above "
+        f"{abs(dual):g} to keep it whenever possible."
+    )
 
 
 @dataclass(frozen=True)
@@ -487,21 +572,7 @@ def _deactivation(
     leave it (`removed`, which it updates), with its instance in the structure's
     own labels."""
     name, index = change.constraint, change.index
-    constraints = {c.name: c for c in structure.constraints}
-    if name not in constraints:
-        kinds = {c.name: k for k, c in _components(structure)}
-        if name in kinds:
-            noun = kinds[name].replace("_", " ")
-            raise invalid(f"'{name}' is not a constraint; its kind is {noun}.")
-        raise invalid(
-            _message(
-                QueryError(
-                    message=f"No constraint is named '{name}'.",
-                    similar_names=_similar(name, list(constraints)),
-                )
-            )
-        )
-    constraint = constraints[name]
+    constraint = _named_constraint(structure, name, invalid)
     noun = f"the constraint '{name}'"
     arity = len(constraint.values[0].index) if constraint.values else None
     if arity is None:
@@ -579,6 +650,183 @@ def _deactivation(
         )
     state.instances[key] = (invalid.position, stored)
     return change.model_copy(update={"index": stored})
+
+
+def _named_constraint(
+    structure: ModelStructure, name: str, invalid: _Invalid
+) -> Constraint:
+    """The constraint `name` of the structure; an error, with its kind or
+    similar names, if it names none."""
+    constraints = {c.name: c for c in structure.constraints}
+    if name not in constraints:
+        kinds = {c.name: k for k, c in _components(structure)}
+        if name in kinds:
+            noun = kinds[name].replace("_", " ")
+            raise invalid(f"'{name}' is not a constraint; its kind is {noun}.")
+        raise invalid(
+            _message(
+                QueryError(
+                    message=f"No constraint is named '{name}'.",
+                    similar_names=_similar(name, list(constraints)),
+                )
+            )
+        )
+    return constraints[name]
+
+
+def _relaxation(
+    structure: ModelStructure,
+    change: RelaxChange,
+    removed: dict[str, _Removed],
+    relaxed: dict[str, _Removed],
+    added: dict[str, tuple[int, str]],
+    invalid: _Invalid,
+) -> RelaxChange:
+    """`change` checked against the structure as the earlier changes of the
+    list leave it (what they deactivate, `removed`, and add, `added`; what they
+    relax, `relaxed`, which it updates), with its instance in the structure's
+    own labels (None for every instance)."""
+    name, index = change.constraint, change.index
+    if name not in {c.name for c in structure.constraints} and (
+        name.casefold() in added
+    ):
+        earlier, written = added[name.casefold()]
+        raise invalid(
+            f"change {earlier} adds the constraint '{written}' in this same list: "
+            "relax it in a new version made from the version that adds it."
+        )
+    constraint = _named_constraint(structure, name, invalid)
+    noun = f"the constraint '{name}'"
+    if constraint.senses == ("nonbinding",):
+        raise invalid(
+            f"{noun} is nonbinding (the solver does not enforce it), so it has no "
+            "limit to relax."
+        )
+    penalty = change.penalty
+    if not (math.isfinite(penalty) and penalty > 0):
+        raise invalid(
+            "the penalty must be a finite number above 0 (what the objective pays "
+            f"per unit the limit gives way), not {penalty!r}."
+        )
+    arity = len(constraint.values[0].index) if constraint.values else None
+    if arity is None:
+        arity = len(constraint.index_sets)
+    if arity == 0 and index:
+        raise invalid(f"{noun} is scalar: omit the index.")
+    if arity == 0 or index is None:
+        index = None
+    elif not index:
+        over = ", ".join(constraint.index_sets)
+        raise invalid(
+            f"{noun} is indexed (over {over}): give the index of one instance, one "
+            "label per position, or omit the index to relax every instance."
+        )
+    elif any(label == "*" for label in index):
+        raise invalid(
+            "the index names one instance: give one label at every position, "
+            "without '*', or omit the index to relax every instance."
+        )
+    gone = removed.get(name, _Removed())
+    state = relaxed.setdefault(name, _Removed())
+    if index is None:
+        if gone.whole is not None:
+            raise invalid(
+                f"change {gone.whole} deactivates it earlier in this list, so it "
+                "cannot be relaxed: relax it or deactivate it, not both."
+            )
+        if state.whole is not None:
+            raise invalid(
+                f"change {state.whole} already relaxes it; give one change per entry."
+            )
+        if state.instances:
+            earlier, instance = next(iter(state.instances.values()))
+            raise invalid(
+                f"change {earlier} already relaxes one of its instances, "
+                f"{_entry_text(name, instance)}: relax every instance with this "
+                "change alone, or each instance with a change of its own."
+            )
+        state.whole = invalid.position
+        return change.model_copy(update={"index": None})
+    if len(index) != arity:
+        raise invalid(
+            f"the index has {len(index)} positions, but the instances of '{name}' "
+            f"have {arity}: give one label per position."
+        )
+    stored = _relaxed_instance(structure, constraint, index, invalid)
+    key = _index_key(stored)
+    if gone.whole is not None:
+        raise invalid(
+            f"change {gone.whole} deactivates every instance of '{name}' earlier "
+            "in this list, so none of them can be relaxed."
+        )
+    if key in gone.instances:
+        earlier, _ = gone.instances[key]
+        raise invalid(
+            f"change {earlier} deactivates this instance earlier in this list, so "
+            "it cannot be relaxed: relax it or deactivate it, not both."
+        )
+    if state.whole is not None:
+        raise invalid(
+            f"change {state.whole} already relaxes every instance of '{name}'."
+        )
+    if key in state.instances:
+        earlier, _ = state.instances[key]
+        raise invalid(
+            f"change {earlier} already relaxes it; give one change per entry."
+        )
+    state.instances[key] = (invalid.position, stored)
+    return change.model_copy(update={"index": stored})
+
+
+def _relaxed_instance(
+    structure: ModelStructure,
+    constraint: Constraint,
+    index: Index,
+    invalid: _Invalid,
+) -> Index:
+    """The one instance of `constraint` at `index`, in the structure's labels:
+    one it lists or, when it lists none (e.g. GAMS after an infeasible stop),
+    one whose label at each position is a member of that position's set."""
+    name = constraint.name
+    noun = f"the constraint '{name}'"
+    if constraint.values:
+        found = _find(constraint.values, constraint.index_sets, index, 0, 1)
+        if isinstance(found, QueryError):
+            raise invalid(_message(found))
+        if not found.selected:
+            hint = found.paging.get("hint") or ""
+            raise invalid(f"{noun} has no instance at {tuple(index)}. {hint}".strip())
+        if len(found.selected) > 1:
+            matched = ", ".join(repr(value.index) for value in found.selected)
+            raise invalid(
+                f"the index {tuple(index)} matches {len(found.selected)} instances "
+                f"of '{name}' ({matched}), not one."
+            )
+        return found.selected[0].index
+    stored: list[Label] = []
+    unlisted = (
+        f"{noun} lists no instances (e.g. the solve stopped before generating "
+        "them), and"
+    )
+    for position, (label, set_name) in enumerate(
+        zip(index, constraint.index_sets, strict=True), start=1
+    ):
+        members = _set_labels(structure, set_name)
+        if members is None:
+            raise invalid(
+                f"{unlisted} its position {position} is over '{set_name}', which is "
+                "not a set of the model, so the index cannot be checked: omit the "
+                "index to relax every instance."
+            )
+        member = next((m for m in members if _same_label(m, label)), None)
+        if member is None:
+            raise invalid(
+                f"{unlisted} {label!r} is not a member of {set_name}, its position "
+                f"{position}: give a member of {set_name}, or omit the index to "
+                "relax every instance."
+            )
+        stored.append(member)
+    return tuple(stored)
 
 
 MAX_INSTANCES = 10_000
