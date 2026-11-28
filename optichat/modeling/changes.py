@@ -220,7 +220,8 @@ def validate_changes(
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
     removed: dict[str, _Removed] = {}
-    added: dict[str, int] = {}
+    # The change adding each new constraint, and its name, by casefolded name
+    added: dict[str, tuple[int, str]] = {}
     validated: list[ModelChange] = []
     for position, change in enumerate(changes, start=1):
         if isinstance(change, LinearConstraintChange):
@@ -597,7 +598,7 @@ structure hides."""
 def _linear_constraint(
     structure: ModelStructure,
     change: LinearConstraintChange,
-    added: dict[str, int],
+    added: dict[str, tuple[int, str]],
     invalid: _Invalid,
 ) -> LinearConstraintChange:
     """`change` checked against the structure and the names the earlier changes
@@ -620,15 +621,24 @@ def _linear_constraint(
             "components; choose another name."
         )
     kinds = {component.name: kind for kind, component in _components(structure)}
-    if name in kinds:
-        noun = kinds[name].replace("_", " ")
-        raise invalid(
-            f"the name '{name}' is already a {noun} of the model; give the new "
-            "constraint a name of its own."
+    # GAMS names ignore case, so a name differing only in case is taken too
+    existing = next((k for k in kinds if k.casefold() == name.casefold()), None)
+    if existing is not None:
+        noun = kinds[existing].replace("_", " ")
+        same = (
+            ""
+            if existing == name
+            else f" ('{existing}': names that differ only in case are the same "
+            "name in GAMS)"
         )
-    if name in added:
         raise invalid(
-            f"change {added[name]} already adds a constraint named '{name}'; give "
+            f"the name '{name}' is already a {noun} of the model{same}; give the "
+            "new constraint a name of its own."
+        )
+    if name.casefold() in added:
+        earlier, written = added[name.casefold()]
+        raise invalid(
+            f"change {earlier} already adds a constraint named '{written}'; give "
             "each new constraint a name of its own."
         )
     if not math.isfinite(change.rhs):
@@ -669,7 +679,7 @@ def _linear_constraint(
                 "term: use it in an index, or drop it, as the constraint would "
                 "only repeat."
             )
-    added[name] = invalid.position
+    added[name.casefold()] = (invalid.position, name)
     return change.model_copy(update={"terms": checked})
 
 
