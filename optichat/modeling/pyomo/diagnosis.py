@@ -1,7 +1,7 @@
 import math
 import time
 from collections.abc import Hashable, Iterable, Mapping
-from typing import cast
+from typing import Any, cast
 
 import pyomo.environ as pyo
 from pyomo.common.modeling import unique_component_name
@@ -120,18 +120,14 @@ class PyomoElasticModel:
         block.constraints = constraints = cast(ConstraintList, ConstraintList())
         position = 0
         for data, sides in relaxed:
-            body = data.body
-            if body is None:
-                raise ValueError(f"The constraint '{data.name}' has no body.")
             lower = upper = None
             for side in sides:
                 if side == "lower":
                     lower = slack[position]
-                    body = body + lower
                 else:
                     upper = slack[position]
-                    body = body - upper
                 position += 1
+            body = relaxed_body(data, lower, upper)
             if data.equality:
                 constraints.add(body == data.lb)
             elif lower is not None and upper is not None:
@@ -190,6 +186,22 @@ class PyomoElasticModel:
                 for position, key in enumerate(self._keys)
             },
         )
+
+
+def relaxed_body(data: ConstraintData, lower: Any, upper: Any) -> Any:
+    """The body of the constraint instance `data` with the slack `lower` added
+    (so the body may fall short of its lower bound by it) and the slack
+    `upper` subtracted (so it may exceed its upper bound by it); None leaves
+    that side as it is. The step both the elastic model and a RelaxChange
+    (pyomo/changes.py) relax one constraint instance with."""
+    body = data.body
+    if body is None:
+        raise ValueError(f"The constraint '{data.name}' has no body.")
+    if lower is not None:
+        body = body + lower
+    if upper is not None:
+        body = body - upper
+    return body
 
 
 def _bound(data: ConstraintData, side: ViolationSide) -> float:

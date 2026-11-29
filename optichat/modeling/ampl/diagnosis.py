@@ -143,7 +143,8 @@ def _relations(definition: str) -> list[tuple[int, int]]:
 def _relaxed(definition: str, lower: str, upper: str) -> str:
     """The relation `definition` with the slack `lower` raising its body and
     `upper` lowering it (see the module docstring); ValueError if it is not a
-    relation AMPL keeps as body and bounds."""
+    relation AMPL keeps as body and bounds. The step both the elastic model and
+    a RelaxChange (ampl/changes.py) relax one constraint with."""
     relations = _relations(definition)
     operators = [definition[start:end] for start, end in relations]
     if any(operator in ("!=", "<", ">") for operator in operators):
@@ -163,9 +164,13 @@ def _relaxed(definition: str, lower: str, upper: str) -> str:
     raise ValueError(f"{len(relations)} relational operators")
 
 
-def _indexing(model: AMPL, indexing: str | None) -> tuple[str, list[str]]:
+def _indexing(
+    model: AMPL, indexing: str | None, dummy: str = _DUMMY
+) -> tuple[str, list[str]]:
     """The indexing `{...}` text and its dummy indexes, with a dummy added to each
-    piece written without one (`{J}` becomes `{optichat_..._1 in J}`)."""
+    piece written without one (`{J}` becomes `{<dummy>1 in J}`). Shared with a
+    RelaxChange (ampl/changes.py), which relaxes one constraint with _relaxed
+    too."""
     if indexing is None:
         return "", []
     domain, *condition = _split_top_level(indexing, ":")
@@ -182,7 +187,7 @@ def _indexing(model: AMPL, indexing: str | None) -> tuple[str, list[str]]:
             arity = model.get_set(piece).arity()
         except Exception:  # not the name of a set (e.g. 1..n): one position
             arity = 1
-        own = [f"{_DUMMY}{len(dummies) + k}" for k in range(1, arity + 1)]
+        own = [f"{dummy}{len(dummies) + k}" for k in range(1, arity + 1)]
         dummies.extend(own)
         head = own[0] if arity == 1 else f"({', '.join(own)})"
         pieces.append(f"{head} in {piece}")
