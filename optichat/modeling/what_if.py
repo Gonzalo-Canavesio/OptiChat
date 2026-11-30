@@ -161,9 +161,9 @@ leaves out), followed by its position, entry and reason as JSON."""
 
 def _describe_error(error: Exception, parent: str) -> str:
     """'Could not create a new version of '<parent>': Type: message', with
-    "the change's code, line N: " before 'Type' when a code change's code
-    raised it (at its line N); for an InvalidChangeError, what _child_error
-    rebuilds it from."""
+    "the change's code, line N: " before 'Type' and only the message's last
+    line when a code change's code raised it (at its line N); for an
+    InvalidChangeError, what _child_error rebuilds it from."""
     if isinstance(error, InvalidChangeError):
         return _INVALID_CHANGE + json.dumps([error.position, error.entry, error.reason])
     lines = [
@@ -171,8 +171,16 @@ def _describe_error(error: Exception, parent: str) -> str:
         for frame in traceback.extract_tb(error.__traceback__)
         if frame.filename == CODE_FILE_NAME
     ]
-    where = f"the change's code, line {lines[-1]}: " if lines else ""
-    return f"{_failure_label(parent)}: {where}{type(error).__name__}: {error}"
+    if not lines:
+        return f"{_failure_label(parent)}: {type(error).__name__}: {error}"
+    # Only the message's last line: the rest may quote the code, which the chat
+    # never shows (design §3)
+    text = str(error).strip().splitlines()
+    last = text[-1].strip() if text else ""
+    return (
+        f"{_failure_label(parent)}: the change's code, line {lines[-1]}: "
+        f"{type(error).__name__}: {last}"
+    )
 
 
 def _child_error(description: str) -> Exception:
