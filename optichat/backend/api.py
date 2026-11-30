@@ -27,6 +27,7 @@ from optichat.backend.chats import (
     FileNameError,
 )
 from optichat.backend.config.repl import discard_chat_repl
+from optichat.backend.hardening import protect_server_process
 from optichat.backend.initialization import ModelLoadError, initialize_chat
 from optichat.backend.runs import (
     FirstMessageError,
@@ -49,6 +50,7 @@ _LOCALE_PATTERN = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*")
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    protect_server_process()
     data_dir = Path(os.getenv("OPTICHAT_DATA_DIR", ROOT / ".optichat"))
     app.state.store = ChatStore(data_dir)
     yield

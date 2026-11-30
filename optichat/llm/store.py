@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import yaml
@@ -38,5 +39,10 @@ def load_items(path: Path, key: str) -> list[dict]:
 
 
 def save_items(path: Path, key: str, items: list[dict]) -> None:
-    with path.open("w", encoding="utf-8") as file:
+    """Write `items` under `key` to `path`, readable and writable only by its
+    owner (0600), also when the file already existed with another mode: the
+    credentials file holds API keys."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(descriptor, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
         yaml.safe_dump({key: items}, file)

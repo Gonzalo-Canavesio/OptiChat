@@ -1,16 +1,21 @@
-import multiprocessing
 import os
+import pickle
+import signal
+import subprocess
+import sys
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from multiprocessing.connection import Connection
+from multiprocessing.reduction import ForkingPickler
 from pathlib import Path
 from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import ModelChange
+from optichat.modeling.child import child_environment
 from optichat.modeling.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
@@ -127,25 +132,36 @@ def run_in_child[T](
     process_text: str,
     error: Callable[[str], Exception],
 ) -> T:
-    """Run `function(*args)` in a new spawned process and return its result.
+    """Run `function(*args)` in a new process and return its result.
 
     `function`, `args`, `describe` and the result must be picklable. Raise
     `error(message)`, with a message for the user, if `function` raises (the
     message is `describe` of what it raised), does not finish within
     `wait_seconds` ("<label>: TimeoutError: <timeout_text> within N seconds"), or
     its process dies ("<label>: RuntimeError: <process_text> exited with code
-    N"). The process never outlives this call.
+    N"). The process never outlives this call, nor does any process it started:
+    it runs in its own session and process group, killed when the call ends. It
+    starts from a clean explicit environment (child.child_environment), so the
+    server's API keys and tokens never reach it, not even in its initial
+    environment block.
     """
-    context = multiprocessing.get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    process = context.Process(
-        target=_child_main,
-        args=(sender, function, args, describe),
-        name=process_name,
-    )
-    process.start()
-    sender.close()
+    read_descriptor, write_descriptor = os.pipe()
+    receiver = Connection(read_descriptor, writable=False)
     try:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _BOOTSTRAP, str(write_descriptor), process_name],
+            stdin=subprocess.PIPE,
+            pass_fds=(write_descriptor,),
+            env=child_environment(os.environ),
+            start_new_session=True,
+        )
+    except BaseException:
+        receiver.close()
+        raise
+    finally:
+        os.close(write_descriptor)
+    try:
+        _send_job(process, function, args, describe)
         if not receiver.poll(wait_seconds):
             raise error(
                 f"{label}: TimeoutError: {timeout_text} within {wait_seconds:g} seconds"
@@ -153,16 +169,15 @@ def run_in_child[T](
         try:
             result = receiver.recv()
         except EOFError:
-            process.join(_EXIT_GRACE_SECONDS)
+            _end(process)
             raise error(
                 f"{label}: RuntimeError: {process_text} exited with code "
-                f"{process.exitcode}"
+                f"{process.returncode}"
             ) from None
-        process.join(_EXIT_GRACE_SECONDS)
+        # The child closes its end when it is done (EOF), then exits
+        receiver.poll(_EXIT_GRACE_SECONDS)
     finally:
-        if process.is_alive():
-            process.kill()
-            process.join()
+        _end(process)
         receiver.close()
 
     if result[0] == "error":
@@ -172,21 +187,47 @@ def run_in_child[T](
     return value
 
 
-def _child_main(
-    sender: Connection,
+_BOOTSTRAP = (
+    "import pickle, sys\n"
+    "sys.path[:] = pickle.load(sys.stdin.buffer)\n"
+    "from optichat.modeling.child import main\n"
+    "main(sys.stdin.buffer, int(sys.argv[1]))\n"
+)
+"""The program of a run_in_child process: take this process's sys.path, then
+run optichat.modeling.child.main. Its arguments are the descriptor of the result
+pipe and the process name (only shown by ps)."""
+
+
+def _send_job(
+    process: subprocess.Popen[bytes],
     function: Callable[..., Any],
     args: tuple[Any, ...],
     describe: Callable[[Exception], str],
 ) -> None:
-    """Entry point of a run_in_child process: send ("ok", function(*args)) or
-    ("error", description, traceback)."""
+    """Write to the child's standard input this process's sys.path, then the
+    pickled (function, args, describe). A child that dies before reading them is
+    reported by run_in_child as a process that exited."""
+    job = bytes(ForkingPickler.dumps((function, args, describe)))
+    assert process.stdin is not None
     try:
-        try:
-            sender.send(("ok", function(*args)))
-        except Exception as e:
-            sender.send(("error", describe(e), traceback.format_exc()))
-    finally:
-        sender.close()
+        pickle.dump(list(sys.path), process.stdin)
+        pickle.dump(job, process.stdin)
+        process.stdin.close()
+    except BrokenPipeError:
+        pass
+
+
+def _end(process: subprocess.Popen[bytes]) -> None:
+    """Kill the child's whole process group (the child and every process it
+    started that stayed in it) and reap the child. The group is killed before
+    the child is reaped, so its id cannot belong to another process yet."""
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 
 def _load_model_file_in_process(

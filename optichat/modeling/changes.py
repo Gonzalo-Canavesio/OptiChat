@@ -1388,7 +1388,9 @@ CREDENTIAL_VARIABLES = (
 """The environment variables with the API keys of the LLM providers OptiChat
 knows (optichat/llm/providers/registry.py PROVIDERS), which LiteLLM reads.
 run_code removes them, and every other variable whose name ends in _API_KEY,
-before a CodeChange's code runs."""
+before a CodeChange's code runs: a second line of defense, since run_in_child
+already starts the child from a clean explicit environment
+(optichat/modeling/child.py child_environment)."""
 
 
 def run_code[M](
