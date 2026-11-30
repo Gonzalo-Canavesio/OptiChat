@@ -9,13 +9,19 @@ model; GAMSPy runs its model file again and reapplies every change since the bas
 version.
 """
 
+import json
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from optichat.modeling.changes import ModelChange, change_warnings, validate_changes
+from optichat.modeling.changes import (
+    InvalidChangeError,
+    ModelChange,
+    change_warnings,
+    validate_changes,
+)
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.loading import (
     LOAD_WAIT_SECONDS,
@@ -81,9 +87,10 @@ def create_version(
     listed only once complete.
 
     Raise FileNotFoundError if `parent` has no saved structure and
-    InvalidChangeError if a change cannot apply, writing nothing in both cases;
-    raise VersionError if creating it fails after it was named, removing its
-    directory.
+    InvalidChangeError if a change cannot apply, writing nothing in both cases
+    (a change only the restored model can tell is invalid raises it from the
+    child, after removing the new directory); raise VersionError if creating it
+    fails after it was named, removing its directory.
     """
     directory = Path(directory).resolve()
     structure = load_structure(directory, parent)
@@ -100,7 +107,7 @@ def create_version(
             label=_failure_label(parent),
             timeout_text="the changed model was not solved and saved",
             process_text="the version process",
-            error=VersionError,
+            error=_child_error,
         )
     except BaseException:
         # Only the directory new_version just created for this call
@@ -137,6 +144,25 @@ def _failure_label(parent: str) -> str:
     return f"Could not create a new version of '{parent}'"
 
 
+_INVALID_CHANGE = "\x00InvalidChangeError\x00"
+"""Starts the description of an InvalidChangeError the child raised (a change
+only the model itself can tell is invalid, e.g. a GAMS instance a condition
+leaves out), followed by its position, entry and reason as JSON."""
+
+
 def _describe_error(error: Exception, parent: str) -> str:
-    """'Could not create a new version of '<parent>': Type: message'."""
+    """'Could not create a new version of '<parent>': Type: message'; for an
+    InvalidChangeError, what _child_error rebuilds it from."""
+    if isinstance(error, InvalidChangeError):
+        return _INVALID_CHANGE + json.dumps([error.position, error.entry, error.reason])
     return f"{_failure_label(parent)}: {type(error).__name__}: {error}"
+
+
+def _child_error(description: str) -> Exception:
+    """The error create_version raises for a child's failure `description`:
+    the InvalidChangeError the child raised, so the user gets the same message
+    as for one validate_changes rejects, or else a VersionError."""
+    if description.startswith(_INVALID_CHANGE):
+        position, entry, reason = json.loads(description[len(_INVALID_CHANGE) :])
+        return InvalidChangeError(position, entry, reason)
+    return VersionError(description)

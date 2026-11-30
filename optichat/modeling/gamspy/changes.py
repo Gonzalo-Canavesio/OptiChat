@@ -11,6 +11,7 @@ from optichat.modeling.changes import (
     BoundChange,
     DeactivateChange,
     FixChange,
+    InvalidChangeError,
     LinearConstraintChange,
     ModelChange,
     ParameterChange,
@@ -21,6 +22,8 @@ from optichat.modeling.changes import (
 )
 from optichat.modeling.diagnosis import ViolationSide
 from optichat.modeling.gamspy.diagnosis import (
+    _instances,
+    _unique_prefix,
     assign_equation,
     definition_conditions,
     equation_definition,
@@ -32,6 +35,7 @@ from optichat.modeling.gamspy.diagnosis import (
 )
 from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 from optichat.modeling.gamspy.solver import to_termination_condition
+from optichat.modeling.queries import _entry_text
 from optichat.modeling.structure import Index
 from optichat.modeling.termination import has_solution
 from optichat.modeling.versions import Relaxation, RelaxedLimit
@@ -111,7 +115,7 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     but where a relaxation gives the instance a penalty. See _RELAX.
     """
     container = model.container
-    for change in changes:
+    for position, change in enumerate(changes, start=1):
         match change:
             case DeactivateChange() if not change.index:
                 model = _without_equation(model, change.constraint)
@@ -120,7 +124,7 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
             case LinearConstraintChange():
                 model = _with_linear_constraint(model, change)
             case RelaxChange():
-                model = _relaxed(model, change)
+                model = _relaxed(model, change, position)
             case ParameterChange():
                 parameter = _symbol(container, change.parameter, gp.Parameter)
                 labels = _labels(change.index)
@@ -418,14 +422,30 @@ def _saved_bounds(model: gp.Model) -> dict[tuple[str, tuple[str, ...]], tuple]:
     return saved
 
 
-def _relaxed(model: gp.Model, change: RelaxChange) -> gp.Model:
-    """`model` with the equation (or instance) `change` names relaxed (see
-    apply_changes); rebuilt the first time that equation is relaxed."""
+def _relaxed(model: gp.Model, change: RelaxChange, position: int) -> gp.Model:
+    """`model` with the equation (or instance) `change`, the `position`-th
+    change, names relaxed (see apply_changes); rebuilt the first time that
+    equation is relaxed.
+
+    An instance must be one GAMS generates: its written domain where its $
+    conditions hold (as the elastic model computes them). A model that stopped
+    infeasible lists no instances, so validate_changes could only check the
+    labels against the index sets; an instance a condition leaves out raises
+    InvalidChangeError, as validate_changes does for a listed constraint."""
     equation = _equation(model, change.constraint)
     labels = _labels(change.index or ())
     if labels and not _in_domain(equation, labels):
         raise ValueError(
             f"The constraint '{change.constraint}' has no instance at {change.index}."
+        )
+    if labels and labels not in _generated(model.container, equation):
+        raise InvalidChangeError(
+            position,
+            _entry_text(change.constraint, change.index or ()),
+            f"the constraint '{change.constraint}' has no instance at "
+            f"{tuple(change.index or ())}: its condition leaves it out. Give an "
+            "instance the constraint has, or omit the index to relax every "
+            "instance.",
         )
     relaxed: dict[str, int] = getattr(model, _RELAXED, None) or {}
     number = relaxed.get(equation.name)
@@ -552,3 +572,15 @@ def _levels(
             records.itertuples(index=False, name=None), records[column], strict=True
         )
     }
+
+
+def _generated(
+    container: gp.Container, equation: gp.Equation
+) -> tuple[Index | None, ...]:
+    """The instances of `equation` GAMS generates (labels as text), computed
+    into a helper set of OptiChat's own."""
+    positions = equation_positions(equation)
+    conditions = definition_conditions(equation_definition(equation))
+    condition = reduce(lambda a, b: a & b, conditions) if conditions else None
+    name = _unique_prefix(container, f"{HELPER_PREFIX}instances")
+    return _instances(container, name, equation, positions, condition)
