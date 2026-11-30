@@ -15,18 +15,26 @@ from optichat.modeling.changes import (
     ModelChange,
     ParameterChange,
     Ref,
+    RelaxChange,
     Term,
     UnfixChange,
 )
+from optichat.modeling.diagnosis import ViolationSide
 from optichat.modeling.gamspy.diagnosis import (
     assign_equation,
     definition_conditions,
     equation_definition,
     equation_positions,
     equation_relation,
+    relaxed_relation,
+    relaxed_sides,
+    sum_over_positions,
 )
 from optichat.modeling.gamspy.extractor import HELPER_PREFIX
+from optichat.modeling.gamspy.solver import to_termination_condition
 from optichat.modeling.structure import Index
+from optichat.modeling.termination import has_solution
+from optichat.modeling.versions import Relaxation, RelaxedLimit
 
 _BOUNDS_BEFORE_FIX = "_optichat_bounds_before_fix"
 """The attribute of a gp.Model holding, for each variable instance a FixChange
@@ -45,6 +53,24 @@ already indexes: `optichat_alias<n>`, the first free number."""
 _OFF = f"{HELPER_PREFIX}off_"
 """The start of the name of the set, one per equation, of the instances of that
 equation a DeactivateChange left out: `optichat_off_<equation>`."""
+
+_RELAX = f"{HELPER_PREFIX}relax"
+"""The start of the names of the symbols a RelaxChange adds for the n-th
+equation relaxed in the model: the positive slacks `optichat_relax<n>_l` and
+`optichat_relax<n>_u` and the penalties `optichat_relax<n>_p`, over the
+equation's domain (numbered, not named after the equation: GAMS names have at
+most 63 characters)."""
+
+_RELAXED = "_optichat_relaxed"
+"""The attribute of a gp.Model holding the number (see _RELAX) of each equation
+a RelaxChange relaxed in it, by name, in the order they were first relaxed. A
+restore replays the changes, so it rebuilds it in the same order."""
+
+_NONZERO = 1e-9
+"""The smallest slack reported as a limit that gives way."""
+
+_SIDES: tuple[tuple[ViolationSide, str], ...] = (("lower", "l"), ("upper", "u"))
+"""Each side of a relaxed equation and the last letter of its slack's name."""
 
 
 def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
@@ -72,6 +98,17 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     A linear constraint is a new equation over its `for_each` sets, its sums
     over their `sum_over` sets (gp.Sum), and the model is rebuilt with it, as
     for a deactivation.
+
+    The first time an equation is relaxed, it is defined again, under its own
+    name and conditions, with a positive slack per relaxable side (added to its
+    left side for the lower limit, subtracted for the upper one), and the
+    model is rebuilt with the penalty, the sum over its written domain of each
+    instance's penalty times its slacks, added to its objective when it
+    minimizes and subtracted when it maximizes (a variable objective becomes
+    `z + penalty`: z keeps its meaning and bounds, which defining z again with
+    the penalty would break). Its slacks' upper bounds are 0, set over the
+    written domain (on a domain like (J, J), `...` reaches only the diagonal),
+    but where a relaxation gives the instance a penalty. See _RELAX.
     """
     container = model.container
     for change in changes:
@@ -82,6 +119,8 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
                 _without_instance(model, change.constraint, change.index or ())
             case LinearConstraintChange():
                 model = _with_linear_constraint(model, change)
+            case RelaxChange():
+                model = _relaxed(model, change)
             case ParameterChange():
                 parameter = _symbol(container, change.parameter, gp.Parameter)
                 labels = _labels(change.index)
@@ -134,10 +173,14 @@ def _without_equation(model: gp.Model, name: str) -> gp.Model:
     return _rebuilt(model, [e for e in model.equations if e.name != name])
 
 
-def _rebuilt(model: gp.Model, equations: list[gp.Equation]) -> gp.Model:
-    """`model` rebuilt with `equations`. The equations GAMSPy generated for it
-    (an objective given as an expression) are left out: the new model generates
-    its own.
+def _rebuilt(
+    model: gp.Model,
+    equations: list[gp.Equation],
+    objective: gp.Variable | gp.Expression | None = None,
+) -> gp.Model:
+    """`model` rebuilt with `equations`, and `objective` instead of its own if
+    given. The equations GAMSPy generated for it (an objective given as an
+    expression) are left out: the new model generates its own.
 
     The rebuilt model carries the container, name, description, problem, sense,
     objective, limited variables and the OptiChat attributes. It deliberately
@@ -151,7 +194,7 @@ def _rebuilt(model: gp.Model, equations: list[gp.Equation]) -> gp.Model:
         equations=[e for e in equations if e.name not in autogen],
         problem=model.problem,
         sense=model.sense,
-        objective=model._objective,
+        objective=model._objective if objective is None else objective,
         limited_variables=model._limited_variables,
     )
     for attribute, value in vars(model).items():
@@ -373,3 +416,139 @@ def _saved_bounds(model: gp.Model) -> dict[tuple[str, tuple[str, ...]], tuple]:
         saved = {}
         setattr(model, _BOUNDS_BEFORE_FIX, saved)
     return saved
+
+
+def _relaxed(model: gp.Model, change: RelaxChange) -> gp.Model:
+    """`model` with the equation (or instance) `change` names relaxed (see
+    apply_changes); rebuilt the first time that equation is relaxed."""
+    equation = _equation(model, change.constraint)
+    labels = _labels(change.index or ())
+    if labels and not _in_domain(equation, labels):
+        raise ValueError(
+            f"The constraint '{change.constraint}' has no instance at {change.index}."
+        )
+    relaxed: dict[str, int] = getattr(model, _RELAXED, None) or {}
+    number = relaxed.get(equation.name)
+    if number is None:
+        number = len(relaxed) + 1
+        model = _with_slacks(model, equation, number)
+        relaxed = {**relaxed, equation.name: number}
+        setattr(model, _RELAXED, relaxed)
+    container = model.container
+    positions = equation_positions(equation)
+    penalty = _symbol(container, f"{_RELAX}{number}_p", gp.Parameter)
+    slacks = [
+        symbol
+        for side in "lu"
+        if isinstance(
+            symbol := container.data.get(f"{_RELAX}{number}_{side}"), gp.Variable
+        )
+    ]
+    at = labels or (tuple(positions) if positions else ...)
+    penalty[at] = change.penalty
+    for slack in slacks:
+        slack.up[at] = gp.SpecialValues.POSINF
+    return model
+
+
+def _with_slacks(model: gp.Model, equation: gp.Equation, number: int) -> gp.Model:
+    """`model` rebuilt with `equation` defined again with its slacks (the
+    `number`-th relaxed) and its objective paying their penalty; every slack
+    bounded to 0 until a relaxation gives its instance a penalty."""
+    if model.sense not in (gp.Sense.MIN, gp.Sense.MAX):
+        raise ValueError(
+            f"The GAMSPy model '{model.name}' has no objective to pay the penalty of "
+            "a relaxed constraint."
+        )
+    container = model.container
+    relation = equation_relation(equation)
+    sides = relaxed_sides(relation)
+    if not sides:
+        raise ValueError(
+            f"The constraint '{equation.name}' ({relation.operator}) has no limit to "
+            "relax."
+        )
+    positions = equation_positions(equation)
+    domain = equation.domain
+    slacks = {}
+    for side in sides:
+        slack = gp.Variable(
+            container,
+            f"{_RELAX}{number}_{side[0]}",
+            type="positive",
+            domain=domain,
+            description=f"How far the {side} limit of {equation.name} gives way",
+        )
+        slack.up[tuple(positions) if positions else ...] = 0
+        slacks[side] = slack[*positions] if positions else slack
+    penalty = gp.Parameter(
+        container,
+        f"{_RELAX}{number}_p",
+        domain=domain,
+        description=f"Penalty per unit a limit of {equation.name} gives way",
+    )
+    conditions = definition_conditions(equation_definition(equation))
+    assign_equation(
+        equation,
+        positions,
+        reduce(lambda a, b: a & b, conditions) if conditions else None,
+        relaxed_relation(relation, slacks.get("lower"), slacks.get("upper")),
+    )
+    at = penalty[*positions] if positions else penalty
+    total = reduce(lambda a, b: a + b, slacks.values())
+    paid = sum_over_positions(positions, at * total)
+    own = model._objective
+    objective = own + paid if model.sense == gp.Sense.MIN else own - paid
+    return _rebuilt(model, list(model.equations), objective)
+
+
+def relaxation(model: gp.Model) -> Relaxation | None:
+    """What the model's relaxed equations did in its last solve; None if it
+    has none."""
+    relaxed: dict[str, int] | None = getattr(model, _RELAXED, None)
+    if not relaxed:
+        return None
+    termination = to_termination_condition(model.status, model.solve_status)
+    if not has_solution(termination):
+        return Relaxation(objective_value=None, objective_without_penalty=None)
+    container = model.container
+    limits = []
+    paid = 0.0
+    for name, number in relaxed.items():
+        penalty = _symbol(container, f"{_RELAX}{number}_p", gp.Parameter)
+        penalties = _levels(penalty, "value")
+        for side, letter in _SIDES:
+            slack = container.data.get(f"{_RELAX}{number}_{letter}")
+            if not isinstance(slack, gp.Variable):
+                continue
+            for labels, amount in _levels(slack, "level").items():
+                paid += penalties.get(labels, 0.0) * amount
+                if amount > _NONZERO:
+                    limits.append(
+                        RelaxedLimit(
+                            constraint=name, index=labels, side=side, amount=amount
+                        )
+                    )
+    objective = float(model.objective_value)
+    sign = 1 if model.sense == gp.Sense.MIN else -1
+    return Relaxation(
+        objective_value=objective,
+        objective_without_penalty=objective - sign * paid,
+        limits=tuple(limits),
+    )
+
+
+def _levels(
+    symbol: gp.Variable | gp.Parameter, column: str
+) -> dict[tuple[str, ...], float]:
+    """`column` of each record of `symbol`, by its labels (() for a scalar)."""
+    records = symbol.records
+    if records is None or records.empty:
+        return {}
+    dimension = symbol.dimension
+    return {
+        tuple(str(label) for label in row[:dimension]): float(value)
+        for row, value in zip(
+            records.itertuples(index=False, name=None), records[column], strict=True
+        )
+    }

@@ -44,6 +44,17 @@ from optichat.modeling.structure import (
 )
 from optichat.modeling.termination import TerminationCondition, has_solution
 
+AUXILIARY_PREFIX = "_optichat_"
+"""The start of the names of the components OptiChat adds to a model (e.g. the
+slacks of a relaxed constraint, pyomo/changes.py): they are OptiChat's, not the
+model's, so the structure leaves them out."""
+
+
+def _own(name: str) -> bool:
+    """Whether the component (or a component inside the block) named `name` is
+    the model's own, not one OptiChat added."""
+    return not name.startswith(AUXILIARY_PREFIX)
+
 
 def model_structure(
     model: pyo.ConcreteModel, termination_condition: TerminationCondition
@@ -225,7 +236,7 @@ def _built_from_declared(domain: Component) -> bool:
 
 def _sets(model: pyo.ConcreteModel) -> Iterable[ModelSet]:
     for s in model.component_objects((pyo.Set, pyo.RangeSet), active=True):
-        if not _is_declared(s) or s.is_indexed():
+        if not _is_declared(s) or s.is_indexed() or not _own(s.name):
             continue
         domain = getattr(s, "domain", None)
         domain_names = (
@@ -239,7 +250,7 @@ def _sets(model: pyo.ConcreteModel) -> Iterable[ModelSet]:
 
 def _indexed_sets(model: pyo.ConcreteModel) -> Iterable[IndexedSet]:
     for s in model.component_objects(pyo.Set, active=True):
-        if not _is_declared(s) or not s.is_indexed():
+        if not _is_declared(s) or not s.is_indexed() or not _own(s.name):
             continue
         yield IndexedSet(
             name=s.name,
@@ -313,6 +324,8 @@ def _raw_parameter_value(param: pyo.Param, key: Hashable) -> Any:
 
 def _parameters(model: pyo.ConcreteModel) -> Iterable[Parameter]:
     for param in model.component_objects(pyo.Param, active=True):
+        if not _own(param.name):
+            continue
         values = []
         if param.is_indexed():
             # `keys()` lists, in the index set's order, the indexes that have a
@@ -356,6 +369,8 @@ def _variables(
     model: pyo.ConcreteModel, has_solution: bool, reduced_costs: pyo.Suffix | None
 ) -> Iterable[Variable]:
     for var in model.component_objects(pyo.Var, active=True):
+        if not _own(var.name):
+            continue
         instances = list(var.items())
         yield Variable(
             name=var.name,
@@ -398,7 +413,7 @@ def _used(
     expressions: Iterable[ExpressionBase | NumericValue | float],
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Sorted names of the mutable parameters, variables and named expressions in
-    `expressions`."""
+    `expressions`, but OptiChat's own (e.g. a relaxed constraint's slacks)."""
     parameters: set[str] = set()
     variables: set[str] = set()
     named: set[str] = set()
@@ -406,7 +421,11 @@ def _used(
         parameters.update(_family(p) for p in identify_mutable_parameters(expression))
         variables.update(_family(v) for v in identify_variables(expression))
         named.update(_family(e) for e in _named_expressions(expression))
-    return tuple(sorted(parameters)), tuple(sorted(variables)), tuple(sorted(named))
+
+    def own(names: set[str]) -> tuple[str, ...]:
+        return tuple(sorted(name for name in names if _own(name)))
+
+    return own(parameters), own(variables), own(named)
 
 
 def _rule_source(component: pyo.Constraint | pyo.Expression) -> str:
@@ -468,6 +487,8 @@ def _constraints(
     model: pyo.ConcreteModel, has_solution: bool, duals: pyo.Suffix | None
 ) -> Iterable[Constraint]:
     for constraint in model.component_objects(pyo.Constraint, active=True):
+        if not _own(constraint.name):
+            continue
         items = [(key, c) for key, c in constraint.items() if c.active]
         instances = [c for _, c in items]
         if not instances:  # every instance skipped or deactivated
@@ -498,6 +519,8 @@ def _expressions(
     # Pyomo's Expression cannot be deactivated, so `active=True` keeps them all
     # except those in a deactivated block.
     for component in model.component_objects(pyo.Expression, active=True):
+        if not _own(component.name):
+            continue
         instances: list[tuple[Hashable, ExpressionData]] = list(component.items())
         # An Expression declared without one (to be set later) has instances whose
         # `expr` is None: they are listed, with an empty expression and no value,

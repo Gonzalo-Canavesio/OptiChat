@@ -5,7 +5,7 @@ import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from amplpy import AMPL
 
@@ -17,14 +17,32 @@ from optichat.modeling.changes import (
     ModelChange,
     ParameterChange,
     Ref,
+    RelaxChange,
     Term,
     UnfixChange,
 )
 from optichat.modeling.structure import Index, Label
+from optichat.modeling.termination import has_solution
+from optichat.modeling.versions import Relaxation, RelaxedLimit
 
 AUXILIARY_PREFIX = "_optichat_"
-"""The start of the names of the parameters apply_changes adds to a model to
-change variable bounds (see _redeclare): they are OptiChat's, not the model's."""
+"""The start of the names of the components apply_changes adds to a model (the
+parameters that change variable bounds, see _redeclare; a relaxed constraint's
+slacks and penalties, see _RELAX): they are OptiChat's, not the model's."""
+
+_RELAX = f"{AUXILIARY_PREFIX}relax_"
+"""The start of the names of what a RelaxChange adds for the constraint <c>:
+the slacks `_optichat_relax_<c>_l` and `_optichat_relax_<c>_u` and the
+penalties `_optichat_relax_<c>_p`, over the constraint's indexing."""
+
+_NONZERO = 1e-9
+"""The smallest slack reported as a limit that gives way."""
+
+_SIDES: tuple[tuple[Literal["lower", "upper"], str], ...] = (
+    ("lower", "l"),
+    ("upper", "u"),
+)
+"""Each side of a relaxed constraint and the last letter of its slack's name."""
 
 
 def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
@@ -53,6 +71,14 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
 
     A linear constraint is declared with `subject to`, indexed over its
     `for_each` sets, with a `sum` over each term's `sum_over` sets.
+
+    The first time a constraint is relaxed, it is redeclared (`redeclare
+    subject to`, same name and indexing) with the slacks raising and lowering
+    its body (as the elastic model does, ampl/diagnosis._relaxed), each slack
+    bounded to 0 where its penalty parameter is 0, and the objective is
+    redeclared paying the penalty times the slacks, added when it minimizes,
+    subtracted when it maximizes. A relaxation then only sets penalties (see
+    _RELAX).
     """
     drops = _dropped(model)
     for change in changes:
@@ -66,11 +92,16 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
             case UnfixChange():
                 _instance(model, change.variable, change.index).unfix()
             case DeactivateChange():
-                drops.append(_constraint(model, change.constraint, change.index))
+                _constraint(model, change.constraint, change.index)  # checks it
+                drops.append((change.constraint, change.index or None))
             case LinearConstraintChange():
                 _add_linear_constraint(model, change)
-    for dropped in drops:
-        dropped.drop()
+            case RelaxChange():
+                _relax(model, change)
+    # By name, after the changes: redeclaring a relaxed constraint replaces the
+    # amplpy objects of its instances
+    for name, index in drops:
+        _constraint(model, name, index).drop()
 
 
 def _key(index: Index) -> object:
@@ -137,23 +168,158 @@ def _constraint(model: AMPL, name: str, index: Index | None):
     return constraint[cast(Any, _key(index))]
 
 
-def _dropped(model: AMPL) -> list:
-    """The amplpy instances (a scalar constraint itself) of the model's own
-    constraints that are dropped now. Each constraint's statuses come in one
-    read (`name.astatus`), as the structure reads them, not one per instance."""
-    dropped = []
-    for name, constraint in model.get_constraints():
-        if name.startswith(AUXILIARY_PREFIX):
-            continue
-        arity = constraint.indexarity()
-        for row in model.get_data(f"{name}.astatus").to_list():
-            row = row if isinstance(row, tuple) else (row,)
-            if row[arity] != "drop":
+def _dropped(model: AMPL) -> list[tuple[str, Index | None]]:
+    """The model's own constraints, and the instances, that are dropped now:
+    (name, index), the index None for a scalar constraint. Each constraint's
+    statuses come in one read (`name.astatus`), as the structure reads them,
+    not one per instance.
+
+    Reading a suffix makes AMPL generate the problem, and its presolve raises
+    on a model it finds infeasible ("constraint ... cannot hold"), which an
+    infeasible version to change (e.g. to relax) is: so presolve is off for the
+    read, and set back after."""
+    dropped: list[tuple[str, Index | None]] = []
+    presolve = model.get_option("presolve")
+    model.option["presolve"] = 0
+    try:
+        for name, constraint in model.get_constraints():
+            if name.startswith(AUXILIARY_PREFIX):
                 continue
-            key = row[0] if arity == 1 else tuple(row[:arity])
-            # amplpy's stubs type the key as a tuple, though a label is accepted
-            dropped.append(constraint[cast(Any, key)] if arity else constraint)
+            arity = constraint.indexarity()
+            for row in model.get_data(f"{name}.astatus").to_list():
+                row = row if isinstance(row, tuple) else (row,)
+                if row[arity] != "drop":
+                    continue
+                index = cast(Index, tuple(row[:arity])) if arity else None
+                dropped.append((name, index))
+    finally:
+        model.option["presolve"] = presolve if presolve is not None else 10
     return dropped
+
+
+def _relax(model: AMPL, change: RelaxChange) -> None:
+    """Relax the constraint (or instance) `change` names (see apply_changes)."""
+    # ampl/diagnosis.py imports this module (AUXILIARY_PREFIX)
+    from optichat.modeling.ampl.diagnosis import _indexing, _relaxed
+    from optichat.modeling.ampl.structure import _declaration
+
+    name = change.constraint
+    _constraint(model, name, change.index)  # checks it
+    lower, upper, penalty = (f"{_RELAX}{name}_{side}" for side in "lup")
+    declaration = _declaration(model, name)
+    indexing, dummies = _indexing(
+        model, declaration.indexing, f"{AUXILIARY_PREFIX}relax_index_"
+    )
+    subscript = f"[{', '.join(dummies)}]" if dummies else ""
+    if penalty not in {n for n, _ in model.get_parameters()}:
+        try:
+            relaxed = _relaxed(
+                declaration.definition(), f"{lower}{subscript}", f"{upper}{subscript}"
+            )
+        except ValueError as e:
+            raise ValueError(f"The constraint '{name}' cannot be relaxed: {e}") from e
+        statements = [f"param {penalty}{indexing} default 0;"]
+        for slack in (lower, upper):
+            statements.append(
+                f"var {slack}{indexing} >= 0, <= if {penalty}{subscript} > 0 then "
+                "Infinity else 0;"
+            )
+        statements.append(f"redeclare subject to {name}{indexing}: {relaxed};")
+        paid = f"{penalty}{subscript} * ({lower}{subscript} + {upper}{subscript})"
+        if indexing:
+            paid = f"sum {indexing} {paid}"
+        statements.append(_objective_paying(model, paid))
+        try:
+            model.eval("\n".join(statements))
+        except Exception as e:  # amplpy raises several kinds; none should pass
+            raise ValueError(f"The constraint '{name}' cannot be relaxed: {e}") from e
+    value = _number(change.penalty)
+    if change.index:
+        # amplpy's stubs type the key as a tuple, though a label is accepted too
+        model.param[penalty][cast(Any, _key(change.index))] = change.penalty
+    elif indexing:
+        model.eval(f"let {indexing} {penalty}{subscript} := {value};")
+    else:
+        model.eval(f"let {penalty} := {value};")
+
+
+def _objective_paying(model: AMPL, paid: str) -> str:
+    """The statement that redeclares the model's objective to pay `paid`: plus
+    it when it minimizes, minus when it maximizes."""
+    from optichat.modeling.ampl.structure import _objective
+
+    objective = _objective(model, solved=False)
+    if "[" in objective.name:
+        raise ValueError(
+            f"The objective '{objective.name}' is indexed, so it cannot pay the "
+            "penalty of a relaxed constraint."
+        )
+    declaration = objective.declaration
+    maximize = declaration.text.startswith("maximize")
+    sense, operator = ("maximize", "-") if maximize else ("minimize", "+")
+    doc = ""
+    if declaration.doc:
+        doc = " '" + declaration.doc.replace("'", "''") + "'"
+    return (
+        f"redeclare {sense} {objective.name}{doc}: ({declaration.definition()}) "
+        f"{operator} {paid};"
+    )
+
+
+def relaxation(model: AMPL) -> Relaxation | None:
+    """What the model's relaxed constraints did in its last solve; None if it
+    has none."""
+    from optichat.modeling.ampl.solver import to_termination_condition
+    from optichat.modeling.ampl.structure import _index, _objective
+
+    relaxed = [
+        n.removeprefix(_RELAX).removesuffix("_p")
+        for n, _ in model.get_parameters()
+        if n.startswith(_RELAX) and n.endswith("_p")
+    ]
+    if not relaxed:
+        return None
+    termination = to_termination_condition(model.solve_result_num)
+    if not has_solution(termination):
+        return Relaxation(objective_value=None, objective_without_penalty=None)
+    objective = _objective(model, solved=True).value
+    if objective is None:
+        return Relaxation(objective_value=None, objective_without_penalty=None)
+    limits = []
+    paid = 0.0
+    for name in relaxed:
+        arity = model.get_constraint(name).indexarity()
+        penalties = _values(model, f"{_RELAX}{name}_p", arity)
+        for side, letter in _SIDES:
+            for key, amount in _values(
+                model, f"{_RELAX}{name}_{letter}", arity
+            ).items():
+                paid += penalties.get(key, 0.0) * amount
+                if amount > _NONZERO:
+                    limits.append(
+                        RelaxedLimit(
+                            constraint=name,
+                            index=_index(key, arity),
+                            side=side,
+                            amount=amount,
+                        )
+                    )
+    maximize = _objective(model, solved=False).declaration.text.startswith("maximize")
+    return Relaxation(
+        objective_value=objective,
+        objective_without_penalty=objective + paid if maximize else objective - paid,
+        limits=tuple(limits),
+    )
+
+
+def _values(model: AMPL, name: str, arity: int) -> dict[Any, float]:
+    """The value of each instance of the parameter or variable `name`, by its
+    amplpy key (a tuple of labels; () for a scalar one)."""
+    values = {}
+    for row in model.get_data(name).to_list():
+        row = row if isinstance(row, tuple) else (row,)
+        values[tuple(row[:arity])] = float(cast(float, row[arity]))
+    return values
 
 
 def _add_linear_constraint(model: AMPL, change: LinearConstraintChange) -> None:

@@ -2,9 +2,10 @@
 
 import itertools
 from collections.abc import Hashable, Iterable, Sequence
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pyomo.environ as pyo
+from pyomo.core.base.block import ScalarBlock
 from pyomo.core.base.constraint import ConstraintData
 from pyomo.core.base.var import VarData
 
@@ -17,10 +18,31 @@ from optichat.modeling.changes import (
     ModelChange,
     ParameterChange,
     Ref,
+    RelaxChange,
     Term,
     UnfixChange,
 )
+from optichat.modeling.pyomo.diagnosis import _sides, relaxed_body
+from optichat.modeling.pyomo.structure import AUXILIARY_PREFIX, _index, _objective_data
 from optichat.modeling.structure import Index, Label
+from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.versions import Relaxation, RelaxedLimit
+
+RELAXATION_BLOCK = f"{AUXILIARY_PREFIX}relax"
+"""The name of the block a RelaxChange adds to the model, which holds, for each
+relaxed constraint (numbered n in the order they were first relaxed), the
+slacks `lower<n>` and `upper<n>` and the penalties `penalty<n>`, indexed as the
+constraint and documented with its name, and the Expression `penalty` the
+objective pays. Its name starts with the auxiliary prefix, so the structure
+leaves all of it out."""
+
+_TERMINATION = "termination"
+"""The attribute of the relaxation block holding how the last solve of the model
+ended (set by Pyomo.solve), so `relaxation` knows whether its slacks hold a
+solution: Pyomo keeps the values of an earlier solve when one finds none."""
+
+_NONZERO = 1e-9
+"""The smallest slack reported as a limit that gives way."""
 
 
 def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> None:
@@ -53,6 +75,8 @@ def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> N
                 _deactivate(model, change)
             case LinearConstraintChange():
                 _add_linear_constraint(model, change)
+            case RelaxChange():
+                _relax(model, change)
 
 
 def _key(index: Index) -> Hashable:
@@ -164,3 +188,168 @@ def _variable(model: pyo.ConcreteModel, name: str, index: Index) -> VarData:
     if key not in variable:
         raise ValueError(f"The variable '{name}' has no instance at {index}.")
     return cast(VarData, variable[key])
+
+
+def _relax(model: pyo.ConcreteModel, change: RelaxChange) -> None:
+    """Relax the constraint (or instance) `change` names (see apply_changes)."""
+    constraint = _component(model, change.constraint, pyo.Constraint)
+    assert isinstance(constraint, pyo.Constraint)
+    if change.index:
+        keys = [_key(change.index)]
+        if keys[0] not in constraint:
+            raise ValueError(
+                f"The constraint '{change.constraint}' has no instance at "
+                f"{change.index}."
+            )
+    else:
+        keys = list(constraint.keys())
+    block = _relaxation_block(model)
+    lower, upper, penalty = _relaxed(block, constraint)
+    for key in keys:
+        data = cast(ConstraintData, constraint[key])
+        sides = _sides(data)
+        if not data.active or not sides:
+            continue
+        penalty[key] = change.penalty
+        for side in sides:
+            slack = lower[key] if side == "lower" else upper[key]
+            slack.setub(None)
+    terms = []
+    for slacks_lower, slacks_upper, penalties in _entries(block):
+        for key in penalties:
+            weight = float(cast(float, pyo.value(penalties[key])))
+            if weight > 0:
+                terms.append(weight * (slacks_lower[key] + slacks_upper[key]))
+    block.penalty.set_value(sum(terms))
+
+
+def _relaxation_block(model: pyo.ConcreteModel) -> Any:
+    """The model's relaxation block (RELAXATION_BLOCK), added the first time,
+    when the objective starts paying its penalty."""
+    block = model.component(RELAXATION_BLOCK)
+    if block is not None:
+        return block
+    objective = _objective_data(model)
+    block = ScalarBlock(concrete=True)
+    model.add_component(RELAXATION_BLOCK, block)
+    block.penalty = pyo.Expression(expr=0)
+    expression: Any = objective.expr
+    if objective.sense == pyo.minimize:
+        objective.set_value(expression + block.penalty)
+    else:
+        objective.set_value(expression - block.penalty)
+    return block
+
+
+def _entries(block: Any) -> list[tuple[Any, Any, Any]]:
+    """(lower slacks, upper slacks, penalties) of each relaxed constraint of
+    the relaxation block, in the order they were first relaxed."""
+    entries = []
+    number = 1
+    while block.component(f"penalty{number}") is not None:
+        entries.append(
+            (
+                block.component(f"lower{number}"),
+                block.component(f"upper{number}"),
+                block.component(f"penalty{number}"),
+            )
+        )
+        number += 1
+    return entries
+
+
+def _relaxed(block: Any, constraint: pyo.Constraint) -> tuple[Any, Any, Any]:
+    """The slacks and penalties of `constraint` in the relaxation block: added
+    the first time it is relaxed, every active instance with a bound then
+    rewritten with them (relaxed_body)."""
+    name = constraint.name
+    entries = _entries(block)
+    for entry in entries:
+        if entry[2].doc == name:
+            return entry
+    number = len(entries) + 1
+    keys = list(constraint.keys())
+    indexed = constraint.is_indexed()
+
+    def var() -> pyo.Var:
+        if indexed:
+            return pyo.Var(keys, within=pyo.NonNegativeReals, bounds=(0, 0), doc=name)
+        return pyo.Var(within=pyo.NonNegativeReals, bounds=(0, 0), doc=name)
+
+    block.add_component(f"lower{number}", var())
+    block.add_component(f"upper{number}", var())
+    if indexed:
+        penalty = pyo.Param(keys, mutable=True, initialize=0.0, doc=name)
+    else:
+        penalty = pyo.Param(mutable=True, initialize=0.0, doc=name)
+    block.add_component(f"penalty{number}", penalty)
+    lower, upper, penalty = _entries(block)[-1]
+    for key in keys:
+        data = cast(ConstraintData, constraint[key])
+        sides = _sides(data)
+        if not data.active or not sides:
+            continue
+        body = relaxed_body(
+            data,
+            lower[key] if "lower" in sides else None,
+            upper[key] if "upper" in sides else None,
+        )
+        if data.equality:
+            data.set_value(body == data.upper)
+        elif len(sides) == 2:
+            data.set_value(pyo.inequality(data.lower, body, data.upper))
+        elif sides == ("lower",):
+            data.set_value(body >= data.lower)
+        else:
+            data.set_value(body <= data.upper)
+    return lower, upper, penalty
+
+
+def record_termination(
+    model: pyo.ConcreteModel, termination_condition: TerminationCondition
+) -> None:
+    """Remember how the model's last solve ended, if it has relaxed constraints
+    (see _TERMINATION)."""
+    block = model.component(RELAXATION_BLOCK)
+    if block is not None:
+        setattr(block, _TERMINATION, termination_condition)
+
+
+def relaxation(model: pyo.ConcreteModel) -> Relaxation | None:
+    """What the model's relaxed constraints did in its last solve; None if it
+    has none."""
+    block = model.component(RELAXATION_BLOCK)
+    if block is None:
+        return None
+    termination = getattr(block, _TERMINATION, None)
+    if termination is None or not has_solution(termination):
+        return Relaxation(objective_value=None, objective_without_penalty=None)
+    objective = float(cast(float, pyo.value(_objective_data(model))))
+    paid = float(cast(float, pyo.value(block.penalty)))
+    sign = 1 if _objective_data(model).sense == pyo.minimize else -1
+    limits = []
+    model_constraints = {}
+    for lower, upper, penalties in _entries(block):
+        name = penalties.doc
+        constraint = model_constraints.setdefault(name, model.find_component(name))
+        for key in penalties:
+            sides: tuple[tuple[Literal["lower", "upper"], Any], ...] = (
+                ("lower", lower),
+                ("upper", upper),
+            )
+            for side, slacks in sides:
+                amount = slacks[key].value
+                if amount is not None and amount > _NONZERO:
+                    limits.append(
+                        RelaxedLimit(
+                            constraint=name,
+                            index=_index(constraint, key),
+                            side=side,
+                            amount=float(amount),
+                        )
+                    )
+    return Relaxation(
+        objective_value=float(objective),
+        objective_without_penalty=float(objective - sign * paid),
+        limits=tuple(limits),
+    )

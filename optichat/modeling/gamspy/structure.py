@@ -71,7 +71,12 @@ def model_structure(
     )
     # A MIP's marginals are NaN, or those of a final fixed LP for some solvers
     has_duals = solved and problem_type == "LP"
-    variables = [v for v in container.getVariables() if v.name not in autogen]
+    variables = [
+        v
+        for v in container.getVariables()
+        # OptiChat's own too, e.g. a relaxed equation's slacks
+        if v.name not in autogen and not v.name.startswith(HELPER_PREFIX)
+    ]
     parameters = [
         p for p in container.getParameters() if not p.name.startswith(HELPER_PREFIX)
     ]

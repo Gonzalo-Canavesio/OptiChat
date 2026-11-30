@@ -23,12 +23,17 @@ from optichat.modeling.loading import (
     run_in_child,
     save_solved_version,
 )
-from optichat.modeling.persistence import load_structure, new_version, restore_model
+from optichat.modeling.persistence import (
+    load_relaxation,
+    load_structure,
+    new_version,
+    restore_model,
+)
 from optichat.modeling.registry import language_of
 from optichat.modeling.solvers import Solver
 from optichat.modeling.solving import solve
 from optichat.modeling.structure import ModelStructure
-from optichat.modeling.versions import VersionInfo
+from optichat.modeling.versions import Relaxation, VersionInfo
 
 VERSION_WAIT_SECONDS: float = LOAD_WAIT_SECONDS
 """How long create_version waits for its child: the same limits as loading a model
@@ -55,6 +60,9 @@ class CreatedVersion:
     """Why it is infeasible; None if solving did not find it infeasible."""
     warnings: tuple[str, ...]
     """Changes that applied without the effect they ask for (change_warnings)."""
+    relaxation: Relaxation | None = None
+    """What its relaxed constraints did (its relaxation.json); None if it has
+    none."""
 
 
 def create_version(
@@ -103,6 +111,7 @@ def create_version(
         structure=saved.structure,
         diagnosis=saved.diagnosis,
         warnings=warnings,
+        relaxation=load_relaxation(directory, name),
     )
 
 
