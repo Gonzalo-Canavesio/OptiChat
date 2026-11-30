@@ -78,6 +78,8 @@ class VersionChange(TypedDict):
     sense: NotRequired[str]
     rhs: NotRequired[float]
     penalty: NotRequired[float]
+    description: NotRequired[str]
+    code: NotRequired[str]
 
 
 _CHANGE_KINDS = (
@@ -88,6 +90,7 @@ _CHANGE_KINDS = (
     "deactivate",
     "linear_constraint",
     "relax",
+    "code",
 )
 _MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
 
@@ -174,6 +177,16 @@ def modeler_tools(
                 unit the limit gives way, above 0; give it larger than what
                 giving way gains, or the solver gives way even where it need
                 not).
+                "code": only when no other kind expresses the change (a new
+                set, parameter or variable, a nonlinear formula, a rewritten
+                rule, a new objective): "description" (one line, what it
+                changes, in the request's words: the only part ever shown),
+                "code" (Python for the model's language, at most 20000
+                characters; never shown to the user). It runs with `model`,
+                the model of the version, and must leave in `model` the model
+                to solve. A code change must be the only change of its call;
+                an error it raises comes back as a version that could not be
+                created.
                 No "*" in an index: each change names one entry; give one
                 change per entry, at most one per entry and side.
             version: The model version to change, as the request gives it

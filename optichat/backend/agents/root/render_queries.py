@@ -8,6 +8,7 @@ from optichat.backend.agents.illustrator.render import (
 from optichat.modeling.changes import (
     Binding,
     BoundChange,
+    CodeChange,
     DeactivateChange,
     FixChange,
     LinearConstraintChange,
@@ -499,7 +500,8 @@ def _binding_change(change: BindingChange) -> list[str]:
 
 def _change(change: ModelChange) -> str:
     """One change that created a version, naming its entry as the read tools
-    do (e.g. `x[wheat]`)."""
+    do (e.g. `x[wheat]`). A code change by its description alone: the chat
+    never shows its code (S11)."""
     match change:
         case ParameterChange():
             entry = _code(_instance_name(change.parameter, change.index))
@@ -525,6 +527,8 @@ def _change(change: ModelChange) -> str:
                 f"{entry} relaxed, at a penalty of {_number(change.penalty)} per "
                 "unit its limit gives way"
             )
+        case CodeChange():
+            return f"{change.description.strip()} (a change written as code)"
     return f"{change.kind} change"
 
 

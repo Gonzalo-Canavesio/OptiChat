@@ -43,11 +43,23 @@ there were no calorie requirement?"), is a "deactivate" change.
 between two starts, at most a total, the same rule for each week) is a \
 "linear_constraint" change, quantified with "for_each" and "sum_over" over sets \
 of the model. Arithmetic on indexes (t+1), conditions, or parameters as \
-coefficients are not expressible yet.
+coefficients are not expressible in it: they need a "code" change.
 - A request for the minimum change of a limit that makes the model feasible, or \
 to let a constraint (or one instance of it) be exceeded at a cost, is a "relax" \
 change: the solve says how far each relaxed limit gives way. Keep the default \
 penalty unless the request gives a cost per unit.
+- Use a "code" change only when no other kind expresses the request (a new set, \
+parameter or variable, a nonlinear formula, a rewritten rule, a new objective): \
+Python that changes `model`, the version's model, alone in its make_change call, \
+with a one-line "description" in the request's words. Pyomo: `model` is the \
+ConcreteModel and `pyo` is pyomo.environ; add components as attributes. GAMSPy: \
+`model` is the gp.Model and `gp` is gamspy; create symbols in model.container, \
+and to add or remove an equation or change the objective bind a rebuilt model: \
+model = gp.Model(model.container, model.name, equations=..., \
+problem=model.problem, sense=model.sense, objective=...). AMPL: `model` is the \
+AMPL object; change it with model.eval("...AMPL statements..."). The code must be \
+deterministic, must not read or write files, and is never shown: never quote \
+it in your answer.
 - A fix for an infeasible version is the change the request gives: apply it as \
 given, nothing else.
 - Give every change of the request in one make_change call.
