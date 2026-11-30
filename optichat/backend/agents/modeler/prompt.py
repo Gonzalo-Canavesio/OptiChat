@@ -44,6 +44,10 @@ between two starts, at most a total, the same rule for each week) is a \
 "linear_constraint" change, quantified with "for_each" and "sum_over" over sets \
 of the model. Arithmetic on indexes (t+1), conditions, or parameters as \
 coefficients are not expressible yet.
+- A request for the minimum change of a limit that makes the model feasible, or \
+to let a constraint (or one instance of it) be exceeded at a cost, is a "relax" \
+change: the solve says how far each relaxed limit gives way. Keep the default \
+penalty unless the request gives a cost per unit.
 - A fix for an infeasible version is the change the request gives: apply it as \
 given, nothing else.
 - Give every change of the request in one make_change call.

@@ -14,6 +14,7 @@ from optichat.modeling.changes import (
     ModelChange,
     ParameterChange,
     Ref,
+    RelaxChange,
     Term,
     UnfixChange,
 )
@@ -60,7 +61,7 @@ from optichat.modeling.termination import (
     has_solution,
     is_infeasible,
 )
-from optichat.modeling.versions import VersionInfo
+from optichat.modeling.versions import Relaxation, VersionInfo
 
 NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a
@@ -194,12 +195,17 @@ def render_versions(
 
 
 def render_created_version(
-    info: VersionInfo, parent_objective: float | None, warnings: Sequence[str]
+    info: VersionInfo,
+    parent_objective: float | None,
+    warnings: Sequence[str],
+    relaxation: Relaxation | None = None,
 ) -> str:
     """The version make_change created, as Markdown: its name, its parent
     and the changes as applied, the warnings about them, how solving ended and
     its objective against the parent's objective `parent_objective`; for an
-    infeasible version, where to read why."""
+    infeasible version, where to read why. With a `relaxation` (the version
+    has relaxed constraints), how far each relaxed limit gives way and the
+    objective without the penalty they cost."""
     name = _code(info.name)
     parent = _code(info.parent or "")
     lines = [f"## New model version {name}", ""]
@@ -243,12 +249,47 @@ def render_created_version(
             f" Objective value: {_number(objective)} (the parent {parent}: "
             f"{_number(parent_objective)}; change: {change})."
         )
-    lines += [
-        outcome,
-        "",
-        f'Read it with the other tools by passing version "{info.name}".',
-    ]
+    lines += [outcome, ""]
+    if relaxation is not None:
+        lines += _relaxation(relaxation)
+    lines.append(f'Read it with the other tools by passing version "{info.name}".')
     return "\n".join(lines) + "\n"
+
+
+def _relaxation(relaxation: Relaxation) -> list[str]:
+    """The lines about what a version's relaxed constraints did; none when it
+    has no solution."""
+    if relaxation.objective_without_penalty is None:
+        return []
+    if relaxation.limits:
+        lines = [
+            "How far each relaxed limit gives way (the objective pays the penalty "
+            "for it):"
+        ]
+        for limit in relaxation.limits:
+            instance = _code(_instance_name(limit.constraint, limit.index))
+            amount = _number(limit.amount)
+            lines.append(
+                f"- the limit of {instance} gives way by {amount}: it "
+                f"{_SIDES[limit.side]} {amount}"
+            )
+    else:
+        lines = [
+            "No relaxed limit gives way: the solution meets every relaxed "
+            "constraint as it is."
+        ]
+    with_penalty = (
+        ""
+        if relaxation.objective_value is None
+        else f" (with the penalty, as above: {_number(relaxation.objective_value)})"
+    )
+    lines += [
+        "",
+        "Objective value without the penalty: "
+        f"{_number(relaxation.objective_without_penalty)}{with_penalty}.",
+        "",
+    ]
+    return lines
 
 
 def _percent(relative: float) -> str:
@@ -478,6 +519,12 @@ def _change(change: ModelChange) -> str:
             return f"{entry} deactivated"
         case LinearConstraintChange():
             return f"{_code(change.name)} added: {_code(_linear_formula(change))}"
+        case RelaxChange():
+            entry = _code(_instance_name(change.constraint, change.index or ()))
+            return (
+                f"{entry} relaxed, at a penalty of {_number(change.penalty)} per "
+                "unit its limit gives way"
+            )
     return f"{change.kind} change"
 
 

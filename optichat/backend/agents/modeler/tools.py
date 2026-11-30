@@ -77,6 +77,7 @@ class VersionChange(TypedDict):
     terms: NotRequired[list[VersionTerm]]
     sense: NotRequired[str]
     rhs: NotRequired[float]
+    penalty: NotRequired[float]
 
 
 _CHANGE_KINDS = (
@@ -86,6 +87,7 @@ _CHANGE_KINDS = (
     "unfix",
     "deactivate",
     "linear_constraint",
+    "relax",
 )
 _MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
 
@@ -122,7 +124,9 @@ def modeler_tools(
         (e.g. a lower bound the variable's domain keeps at 0), how solving
         ended, the new objective value and its change from the parent's
         objective (absolute and relative); when the new version is infeasible
-        the text says so. A change that cannot apply (an unknown or immutable
+        the text says so. With relaxed constraints, the text also lists how far
+        each relaxed limit gives way and the objective without the penalty
+        they cost. A change that cannot apply (an unknown or immutable
         parameter, a wrong index, a bound the variable's type cannot take, two
         changes to the same entry, every instance of a constraint deactivated
         one by one) comes back as an error to correct and try
@@ -161,6 +165,15 @@ def modeler_tools(
                 "set": "W"}], terms [{"coefficient": 1, "variable": "start",
                 "index": ["A", {"ref": "t"}]}, {"coefficient": -1, "variable":
                 "start", "index": ["B", {"ref": "t"}]}], sense "<=", rhs 0.
+                "relax": let a constraint give way at a penalty, so solving
+                finds the cheapest way its limit gives way (e.g. the minimum
+                change that makes an infeasible model feasible): "constraint"
+                (its exact name), "index" (one label per index set, to relax
+                one instance; omit it to relax every instance),
+                "penalty" (optional, default 1000: what the objective pays per
+                unit the limit gives way, above 0; give it larger than what
+                giving way gains, or the solver gives way even where it need
+                not).
                 No "*" in an index: each change names one entry; give one
                 change per entry, at most one per entry and side.
             version: The model version to change, as the request gives it
@@ -223,7 +236,10 @@ async def _make_change(
         except what_if.VersionError as e:
             return tool_error(str(e)), "stop"
         result = render_created_version(
-            created.info, parent.solution.objective_value, created.warnings
+            created.info,
+            parent.solution.objective_value,
+            created.warnings,
+            created.relaxation,
         )
         return {"result": result}, "created"
     except Exception:
