@@ -9,6 +9,7 @@ import gamspy as gp
 from optichat.modeling.changes import (
     Binding,
     BoundChange,
+    CodeChange,
     DeactivateChange,
     FixChange,
     InvalidChangeError,
@@ -19,6 +20,7 @@ from optichat.modeling.changes import (
     RelaxChange,
     Term,
     UnfixChange,
+    run_code,
 )
 from optichat.modeling.diagnosis import ViolationSide
 from optichat.modeling.gamspy.diagnosis import (
@@ -113,6 +115,14 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     the penalty would break). Its slacks' upper bounds are 0, set over the
     written domain (on a domain like (J, J), `...` reaches only the diagonal),
     but where a relaxation gives the instance a penalty. See _RELAX.
+
+    A code change runs with `model` and `gp` (gamspy) as its globals
+    (changes.run_code). Adding or removing an equation, or changing the
+    objective, needs a new gp.Model bound to `model` (assigning
+    `model.equations` alone is not solved), under the same name: GAMSPy's
+    restore runs the model file again and looks the model up by that name, then
+    runs the code again. The new model gets the OptiChat attributes of `model`
+    it lacks.
     """
     container = model.container
     for position, change in enumerate(changes, start=1):
@@ -125,6 +135,8 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
                 model = _with_linear_constraint(model, change)
             case RelaxChange():
                 model = _relaxed(model, change, position)
+            case CodeChange():
+                model = _after_code(model, change)
             case ParameterChange():
                 parameter = _symbol(container, change.parameter, gp.Parameter)
                 labels = _labels(change.index)
@@ -161,6 +173,22 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
                 variable.lo[_at(labels)] = bounds[0]
                 variable.up[_at(labels)] = bounds[1]
     return model
+
+
+def _after_code(model: gp.Model, change: CodeChange) -> gp.Model:
+    """The model `change`'s code leaves in `model` (see apply_changes)."""
+    result = run_code(model, change, gp.Model, "GAMSPy Model", gp=gp)
+    if result is model:
+        return model
+    if result.name != model.name:
+        raise ValueError(
+            f"the code rebuilt the model under the name '{result.name}'; keep its "
+            f"name '{model.name}' (gp.Model(model.container, model.name, ...))."
+        )
+    for attribute, value in vars(model).items():
+        if attribute.startswith(_ATTRIBUTES) and not hasattr(result, attribute):
+            setattr(result, attribute, value)
+    return result
 
 
 def _equation(model: gp.Model, name: str) -> gp.Equation:

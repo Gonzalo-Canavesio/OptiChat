@@ -12,6 +12,7 @@ from pyomo.core.base.var import VarData
 from optichat.modeling.changes import (
     Binding,
     BoundChange,
+    CodeChange,
     DeactivateChange,
     FixChange,
     LinearConstraintChange,
@@ -21,6 +22,7 @@ from optichat.modeling.changes import (
     RelaxChange,
     Term,
     UnfixChange,
+    run_code,
 )
 from optichat.modeling.pyomo.diagnosis import _sides, relaxed_body
 from optichat.modeling.pyomo.structure import AUXILIARY_PREFIX, _index, _objective_data
@@ -45,15 +47,21 @@ _NONZERO = 1e-9
 """The smallest slack reported as a limit that gives way."""
 
 
-def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> None:
-    """Apply `changes` to `model` in place, in order (see
-    ModelingLanguage.apply_changes).
+def apply_changes(
+    model: pyo.ConcreteModel, changes: Sequence[ModelChange]
+) -> pyo.ConcreteModel:
+    """Apply `changes` to `model`, in order (see ModelingLanguage.apply_changes),
+    and return the model to use from then on: `model`, changed in place, unless
+    a code change bound another model to `model`.
 
     Pyomo keeps a fixed variable's bounds, so unfixing it gives back the bounds
     it had before it was fixed, however it was fixed. A deactivated constraint or
     instance stays in the model, inactive, so the solver and the structure leave
     it out. A linear constraint is added as a Constraint indexed by its
     `for_each` sets (scalar without them), like the model's own.
+
+    A code change runs with `model` and `pyo` (pyomo.environ) as its globals
+    (changes.run_code); pickling the model keeps what it did.
     """
     for change in changes:
         match change:
@@ -77,6 +85,11 @@ def apply_changes(model: pyo.ConcreteModel, changes: Sequence[ModelChange]) -> N
                 _add_linear_constraint(model, change)
             case RelaxChange():
                 _relax(model, change)
+            case CodeChange():
+                model = run_code(
+                    model, change, pyo.ConcreteModel, "Pyomo ConcreteModel", pyo=pyo
+                )
+    return model
 
 
 def _key(index: Index) -> Hashable:

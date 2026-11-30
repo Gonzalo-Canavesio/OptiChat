@@ -10,13 +10,16 @@ version.
 """
 
 import json
+import os
 import shutil
+import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from optichat.modeling.changes import (
+    CODE_FILE_NAME,
     InvalidChangeError,
     ModelChange,
     change_warnings,
@@ -131,7 +134,13 @@ def _create_version_in_process(
 ) -> SavedVersion:
     """What create_version does in its child: restore `parent`, apply `changes`,
     solve and save it as the version `name`. Restoring may run user code, so only
-    the child calls it."""
+    the child calls it.
+
+    It works from the new version's directory, so whatever a code change's code
+    writes with a relative path stays in the version it creates (a language
+    whose restore runs its model file comes back to it before applying
+    changes)."""
+    os.chdir(directory / name)
     model = restore_model(directory, parent)
     model = language_of(model).apply_changes(model, changes)
     solved = solve(model, solver)
@@ -151,11 +160,19 @@ leaves out), followed by its position, entry and reason as JSON."""
 
 
 def _describe_error(error: Exception, parent: str) -> str:
-    """'Could not create a new version of '<parent>': Type: message'; for an
-    InvalidChangeError, what _child_error rebuilds it from."""
+    """'Could not create a new version of '<parent>': Type: message', with
+    "the change's code, line N: " before 'Type' when a code change's code
+    raised it (at its line N); for an InvalidChangeError, what _child_error
+    rebuilds it from."""
     if isinstance(error, InvalidChangeError):
         return _INVALID_CHANGE + json.dumps([error.position, error.entry, error.reason])
-    return f"{_failure_label(parent)}: {type(error).__name__}: {error}"
+    lines = [
+        frame.lineno
+        for frame in traceback.extract_tb(error.__traceback__)
+        if frame.filename == CODE_FILE_NAME
+    ]
+    where = f"the change's code, line {lines[-1]}: " if lines else ""
+    return f"{_failure_label(parent)}: {where}{type(error).__name__}: {error}"
 
 
 def _child_error(description: str) -> Exception:

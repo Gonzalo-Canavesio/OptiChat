@@ -46,8 +46,7 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
     def apply_changes(
         self, model: pyo.ConcreteModel, changes: Sequence[ModelChange]
     ) -> pyo.ConcreteModel:
-        apply_model_changes(model, changes)
-        return model
+        return apply_model_changes(model, changes)
 
     def save(self, model: pyo.ConcreteModel, directory: Path) -> None:
         """Pickle the model (cloudpickle) to <directory>/model.pkl, and write

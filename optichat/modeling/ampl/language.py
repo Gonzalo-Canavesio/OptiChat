@@ -36,8 +36,7 @@ class AMPL(ModelingLanguage[amplpy.AMPL]):
     def apply_changes(
         self, model: amplpy.AMPL, changes: Sequence[ModelChange]
     ) -> amplpy.AMPL:
-        apply_model_changes(model, changes)
-        return model
+        return apply_model_changes(model, changes)
 
     def save(self, model: amplpy.AMPL, directory: Path) -> None:
         """Save the model (persistence.save), and what its relaxed constraints

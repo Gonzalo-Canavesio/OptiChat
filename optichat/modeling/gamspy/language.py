@@ -127,7 +127,8 @@ class GAMSPy(ModelingLanguage[gp.Model]):
         """The model `save` wrote into `directory`, not solved: its model file run
         again from its own directory (run_model_file, which runs user code and
         changes the process, so only a child process may call it) and its changes
-        applied again, in order. Nothing is written into `directory`.
+        applied again, in order, from the directory the caller works in (a code
+        change's code runs again too). Nothing is written into `directory`.
 
         Raise FileNotFoundError if the model file no longer exists and ValueError
         if gamspy.json is not valid (e.g. a version saved before T5, as a
@@ -156,7 +157,11 @@ class GAMSPy(ModelingLanguage[gp.Model]):
                 f"The model file {model_file} no longer exists, and a GAMSPy "
                 "version is restored by running it again."
             )
+        cwd = os.getcwd()
         model = self.find_model(run_model_file(model_file))
+        # The changes run from the caller's directory, as when they were made
+        # (what_if: the new version's), not from the model file's
+        os.chdir(cwd)
         if model is None or model.name != model_name:
             raise ValueError(
                 f"The model file {model_file} no longer defines the GAMSPy model "

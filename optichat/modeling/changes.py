@@ -3,6 +3,7 @@ their validation against the version's structure (odd/tasks/what-if-versions.md,
 T2: S3). Applying them to a real model is each language's job."""
 
 import math
+import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -153,6 +154,23 @@ class RelaxChange(_Change):
     minimized objective, subtracted from a maximized one."""
 
 
+class CodeChange(_Change):
+    """A change no other kind expresses (a new set, parameter or variable, a
+    nonlinear formula, a rewritten rule), as Python written for the model's
+    language. It runs only in the child process that creates the version, with
+    `model` bound to the restored model (and the language's module, e.g. `pyo`
+    for Pyomo, `gp` for GAMSPy); the model the code leaves in `model` is solved.
+    It must be the only change of its list, and deterministic: GAMSPy runs it
+    again whenever it restores the version. The chat shows only its
+    `description`, never its `code`."""
+
+    kind: Literal["code"] = "code"
+    description: str
+    """One line, what the code changes, in the user's words."""
+    code: str
+    """The Python code, at most MAX_CODE_CHARACTERS characters."""
+
+
 ModelChange = Annotated[
     ParameterChange
     | BoundChange
@@ -160,10 +178,15 @@ ModelChange = Annotated[
     | UnfixChange
     | DeactivateChange
     | LinearConstraintChange
-    | RelaxChange,
+    | RelaxChange
+    | CodeChange,
     Field(discriminator="kind"),
 ]
 """One typed change to a model, told apart by its `kind`."""
+
+
+MAX_CODE_CHARACTERS = 20_000
+"""The longest code a CodeChange may have."""
 
 
 class InvalidChangeError(ValueError):  # the name the design chose
@@ -238,12 +261,22 @@ def validate_changes(
     binding in scope over the position's set (or a subset or alias of it), and
     each variable instance it expands to exists.
 
+    A code change is the only change of its list, with a description and code
+    that are not blank, code of at most MAX_CODE_CHARACTERS characters that
+    compiles as Python (see `_code_change`: nothing of it runs here).
+
     Return them with each index written in the structure's own labels (e.g. the
     label 1 given as "1" becomes 1), which ModelingLanguage.apply_changes needs;
     a deactivation of a scalar constraint with the index () gets None.
     """
     if not changes:
         raise InvalidChangeError(None, None, "Give at least one change.")
+    codes = [p for p, c in enumerate(changes, start=1) if isinstance(c, CodeChange)]
+    if codes and len(changes) > 1:
+        raise _Invalid(codes[0], "code")(
+            "a code change must be the only change of its call: make the other "
+            "changes in another call, or write them in the code."
+        )
     instances: dict[tuple[str, tuple], _Instance] = {}
     changed: dict[tuple, int] = {}
     removed: dict[str, _Removed] = {}
@@ -252,6 +285,9 @@ def validate_changes(
     added: dict[str, tuple[int, str]] = {}
     validated: list[ModelChange] = []
     for position, change in enumerate(changes, start=1):
+        if isinstance(change, CodeChange):
+            validated.append(_code_change(change, _Invalid(position, "code")))
+            continue
         if isinstance(change, LinearConstraintChange):
             invalid = _Invalid(position, change.name)
             validated.append(_linear_constraint(structure, change, added, invalid))
@@ -307,6 +343,34 @@ def validate_changes(
         validated.append(change.model_copy(update={"index": variable_value.index}))
     return tuple(validated)
 
+
+def _code_change(change: CodeChange, invalid: "_Invalid") -> CodeChange:
+    """`change`, checked without running any of its code: compile() only
+    parses and compiles it (no import, no statement runs)."""
+    if not change.description.strip():
+        raise invalid(
+            "its description is empty: say in one line what the code changes."
+        )
+    if not change.code.strip():
+        raise invalid("its code is empty.")
+    if len(change.code) > MAX_CODE_CHARACTERS:
+        raise invalid(
+            f"its code has {len(change.code)} characters, more than the "
+            f"{MAX_CODE_CHARACTERS} allowed."
+        )
+    try:
+        compile(change.code, CODE_FILE_NAME, "exec", dont_inherit=True)
+    except SyntaxError as e:
+        raise invalid(f"its code is not valid Python: {e.msg} (line {e.lineno}).")
+    except (ValueError, RecursionError, MemoryError) as e:
+        # e.g. a null byte, or nesting too deep for the compiler
+        raise invalid(f"its code is not valid Python: {type(e).__name__}: {e}.")
+    return change
+
+
+CODE_FILE_NAME = "<change>"
+"""The file name a CodeChange's code is compiled under, so a traceback tells its
+lines apart."""
 
 _DOMAIN_BOUNDS: dict[str, tuple[float | None, float | None]] = {
     # Pyomo: a Var's bound in force is the tighter of its own and its domain's,
@@ -1313,3 +1377,50 @@ def _message(error: QueryError) -> str:
     if not error.similar_names:
         return error.message
     return f"{error.message} Similar names: {', '.join(error.similar_names)}."
+
+
+CREDENTIAL_VARIABLES = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "OLLAMA_API_KEY",
+)
+"""The environment variables with the API keys of the LLM providers OptiChat
+knows (optichat/llm/providers/registry.py PROVIDERS), which LiteLLM reads.
+run_code removes them, and every other variable whose name ends in _API_KEY,
+before a CodeChange's code runs."""
+
+
+def run_code[M](
+    model: M, change: CodeChange, model_class: type[M], description: str, **modules
+) -> M:
+    """Run `change`'s code with `model` and `modules` (each language's own, e.g.
+    pyo=pyomo.environ) as its globals, and return what it leaves in `model`:
+    `model` changed in place, or the model the code bound to that name.
+
+    The code is written by an LLM and runs with this process's permissions, so
+    only the child process that creates a version (what_if) or restores one may
+    call it, and before it runs, the credential environment variables
+    (CREDENTIAL_VARIABLES) are removed from this process. Raise TypeError if the
+    code leaves in `model` something that is not a `model_class` (`description`
+    names it, e.g. "Pyomo ConcreteModel"), RuntimeError if it exits, and
+    whatever the code itself raises.
+    """
+    for name in list(os.environ):
+        if name in CREDENTIAL_VARIABLES or name.upper().endswith("_API_KEY"):
+            del os.environ[name]
+    code = compile(change.code, CODE_FILE_NAME, "exec", dont_inherit=True)
+    namespace = {"__name__": "optichat_change", **modules, "model": model}
+    try:
+        exec(code, namespace)
+    except SystemExit as e:
+        raise RuntimeError(
+            f"the code called exit({e.code!r}); it must only change `model`."
+        ).with_traceback(e.__traceback__) from None
+    result = namespace.get("model")
+    if not isinstance(result, model_class):
+        raise TypeError(
+            f"after the code, `model` is a {type(result).__name__}, not the "
+            f"{description} to solve."
+        )
+    return result

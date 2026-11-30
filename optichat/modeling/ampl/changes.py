@@ -11,6 +11,7 @@ from amplpy import AMPL
 
 from optichat.modeling.changes import (
     BoundChange,
+    CodeChange,
     DeactivateChange,
     FixChange,
     LinearConstraintChange,
@@ -20,6 +21,7 @@ from optichat.modeling.changes import (
     RelaxChange,
     Term,
     UnfixChange,
+    run_code,
 )
 from optichat.modeling.structure import Index, Label
 from optichat.modeling.termination import has_solution
@@ -45,9 +47,10 @@ _SIDES: tuple[tuple[Literal["lower", "upper"], str], ...] = (
 """Each side of a relaxed constraint and the last letter of its slack's name."""
 
 
-def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
-    """Apply `changes` to `model` in place, in order (see
-    ModelingLanguage.apply_changes).
+def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> AMPL:
+    """Apply `changes` to `model`, in order (see ModelingLanguage.apply_changes),
+    and return the model to use from then on: `model`, changed in place, unless
+    a code change bound another AMPL object to `model`.
 
     A parameter entry is set with AMPL's `let` (an entry its parameter lists no
     value for, a default, too). Fixing and unfixing use AMPL's own `fix`/`unfix`,
@@ -79,6 +82,10 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
     redeclared paying the penalty times the slacks, added when it minimizes,
     subtracted when it maximizes. A relaxation then only sets penalties (see
     _RELAX).
+
+    A code change runs with `model`, the AMPL object, as its only global (it
+    changes the model with `model.eval(...)`; changes.run_code); the saved
+    snapshot keeps what it did.
     """
     drops = _dropped(model)
     for change in changes:
@@ -98,10 +105,13 @@ def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> None:
                 _add_linear_constraint(model, change)
             case RelaxChange():
                 _relax(model, change)
+            case CodeChange():
+                model = run_code(model, change, AMPL, "AMPL object")
     # By name, after the changes: redeclaring a relaxed constraint replaces the
     # amplpy objects of its instances
     for name, index in drops:
         _constraint(model, name, index).drop()
+    return model
 
 
 def _key(index: Index) -> object:
