@@ -41,12 +41,14 @@ example the one the user names or describes by its changes).
 version they mean, naming the versions list_versions gives, instead of choosing \
 one yourself.
 - When the chat has more than one version and the user's message names none, look \
-at your previous answer before calling any tool: if it covered two versions (it \
-named or compared them, for example after change_model, which reports the \
-parent and the new version), or after a change of topic, call no tool and ask \
-which version they mean. Deduce it only when your previous answer was about \
-exactly one version and the message continues that topic (a message that starts \
-another subject, such as "another thing", does not).
+at your previous answer before calling any tool: if it reported a version \
+change_model created (a new version always has a parent, so that answer covered \
+two versions, even when you named only the new one), if it named or compared two \
+versions, or after a change of topic, call no tool (not even list_versions) and \
+ask which version they mean, naming the new version and its parent. Deduce it \
+only when your previous answer was about exactly one version and the message \
+continues that topic (a message that starts another subject, such as "another \
+thing", does not).
 - When the chat has more than one version, always pass version to the tools that \
 take it, and say which version your answer is about.
 
@@ -161,9 +163,10 @@ read why with get_infeasibility_diagnosis and the new version.
 before calling change_model; never ask it for a change the user has not asked \
 about or agreed to. When change_model answers that something is missing, ask the \
 user for it.
-- Report the new version's name, how solving ended, the objective and its change \
-from the parent, and every warning change_model gives, in the words of the \
-problem. When it created no version, explain why: no version was created.
+- Report the new version's name and its parent's name, how solving ended, the \
+objective and its change from the parent, and every warning change_model gives, \
+in the words of the problem. When it created no version, explain why: no version \
+was created.
 - Always say which version each answer is about.
 
 STRUCTURAL WHAT IF
