@@ -17,6 +17,27 @@ from optichat.frontend.state import (
 from optichat.llm.models import ProfileConfig
 from optichat.modeling.solvers import Solver
 
+# The browser takes the focus away from the chat input while it is disabled waiting
+# for a response, and does not give it back when it is enabled again. This script,
+# rendered once after the response, waits for the input to be enabled and focuses
+# it, unless the user put the focus somewhere else in the meantime.
+# `stChatInputTextArea` is the test id Streamlit gives the textarea of st.chat_input.
+_REFOCUS_CHAT_INPUT_SCRIPT = """<script>
+(() => {
+  const deadline = Date.now() + 2000;
+  const refocus = () => {
+    const input = document.querySelector('[data-testid="stChatInputTextArea"]');
+    if (input && !input.disabled) {
+      const active = document.activeElement;
+      if (active === null || active === document.body) input.focus();
+    } else if (Date.now() < deadline) {
+      setTimeout(refocus, 50);
+    }
+  };
+  refocus();
+})();
+</script>"""
+
 
 def require_profile_and_solver() -> tuple[ProfileConfig, Solver] | None:
     profile, solver = state.selected_profile, state.selected_solver
@@ -66,6 +87,7 @@ def _create_pending_chat(pending: PendingChat) -> None:
         queue_feedback(partial(st.error, f"Failed to create chat: {e}"), "chat")
     finally:
         state.pending_chat = None
+        state.refocus_chat_input = True
     st.rerun()
 
 
@@ -139,7 +161,14 @@ def _send_pending_prompt(chat: ChatInfo, pending: PendingPrompt) -> None:
         queue_feedback(partial(st.error, f"Failed to send message: {e}"), "chat")
     finally:
         state.pending_prompt = None
+        state.refocus_chat_input = True
     st.rerun()
+
+
+def _refocus_chat_input() -> None:
+    if state.refocus_chat_input:
+        st.html(_REFOCUS_CHAT_INPUT_SCRIPT, unsafe_allow_javascript=True)
+        state.refocus_chat_input = False
 
 
 def _render_active_chat(chat: ChatInfo, prompt: str | None) -> None:
@@ -177,6 +206,8 @@ def render_chat_view() -> None:
         prompt = _render_chat_input()
         with main_view_container(f"chat_{chat['id']}"):
             _render_active_chat(chat, prompt)
+            _refocus_chat_input()
     else:
+        state.refocus_chat_input = False
         with main_view_container("no_chat"):
             _render_empty_chat_placeholder()

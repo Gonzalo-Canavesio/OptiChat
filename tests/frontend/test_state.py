@@ -13,6 +13,7 @@ DEFAULTS = {
     "feedback": {"page": [], "sidebar": [], "chat": []},
     "pending_prompt": None,
     "pending_chat": None,
+    "refocus_chat_input": False,
     "main_view_id": None,
     "main_view_slot": 0,
 }
@@ -44,6 +45,7 @@ def test_initialize_keeps_values_already_set(session, manager):
         "feedback": {"page": [partial(print, "saved")], "sidebar": [], "chat": []},
         "pending_prompt": {"message": "Solve it"},
         "pending_chat": {"chat_name": "Diet"},
+        "refocus_chat_input": True,
         "main_view_id": "chat_67",
         "main_view_slot": 1,
     }
@@ -75,6 +77,7 @@ def test_each_session_gets_its_own_feedback_queues(monkeypatch, manager):
         "current_chat",
         "pending_prompt",
         "pending_chat",
+        "refocus_chat_input",
         "main_view_id",
         "main_view_slot",
         "is_waiting_response",
@@ -102,6 +105,7 @@ def test_profile_and_solver_are_none_without_their_widgets(manager):
         ("current_chat", "current_chat", {"id": "1", "name": "Diet"}),
         ("pending_prompt", "pending_prompt", {"message": "Solve it"}),
         ("pending_chat", "pending_chat", {"chat_name": "Diet"}),
+        ("refocus_chat_input", "refocus_chat_input", True),
         ("main_view_id", "main_view_id", "chat_1"),
         ("main_view_slot", "main_view_slot", 1),
         ("selected_profile", "profile_selectbox", object()),

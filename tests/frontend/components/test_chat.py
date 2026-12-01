@@ -121,6 +121,15 @@ def _messages(app: AppTest) -> list[tuple[str, str]]:
     return [(message.name, message.markdown[-1].value) for message in app.chat_message]
 
 
+def _refocus_scripts(app: AppTest) -> list:
+    """The scripts that give the focus back to the chat input."""
+    return [
+        html.proto
+        for html in app.get("html")
+        if "stChatInputTextArea" in html.proto.body
+    ]
+
+
 def _posts(requests: list[httpx.Request]) -> list[httpx.Request]:
     return [r for r in requests if r.method == "POST"]
 
@@ -467,3 +476,59 @@ def test_the_chat_input_is_disabled_while_waiting_for_a_response(backend, sessio
     (chat_input,) = app.chat_input
     assert chat_input.proto.placeholder == "Waiting for the response..."
     assert chat_input.proto.disabled
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_the_chat_input_gets_the_focus_back_once_a_prompt_is_answered(backend, status):
+    _, responses = backend
+    if status != 200:
+        responses["POST /chats/1/messages"] = httpx.Response(
+            status, json={"detail": "The agent crashed"}
+        )
+    app = run_app(_chat_view_app, **READY, current_chat=DIET)
+    assert not _refocus_scripts(app)
+
+    app = app.chat_input[0].set_value("Solve it").run()
+
+    assert not app.exception
+    (script,) = _refocus_scripts(app)
+    assert script.unsafe_allow_javascript
+    assert ".focus()" in script.body
+    assert app.session_state["refocus_chat_input"] is False
+
+    app = app.run()
+    assert not _refocus_scripts(app)
+
+
+def test_the_chat_input_gets_the_focus_back_once_a_chat_is_created(backend):
+    app = run_app(_chat_view_app, pending_chat=_pending_chat())
+
+    assert not app.exception
+    assert app.session_state["current_chat"] == DIET
+    (script,) = _refocus_scripts(app)
+    assert script.unsafe_allow_javascript
+    assert app.session_state["refocus_chat_input"] is False
+
+    app = app.run()
+    assert not _refocus_scripts(app)
+
+
+def test_a_chat_that_fails_to_be_created_without_another_one_refocuses_nothing(
+    backend,
+):
+    _, responses = backend
+    responses["POST /chats"] = httpx.Response(422, json={"detail": "Bad model"})
+
+    app = run_app(_chat_view_app, pending_chat=_pending_chat())
+
+    assert not app.exception
+    assert not app.chat_input
+    assert not _refocus_scripts(app)
+    assert app.session_state["refocus_chat_input"] is False
+
+
+def test_a_chat_shown_without_a_response_does_not_take_the_focus(backend):
+    app = run_app(_chat_view_app, current_chat=ANSWERED)
+
+    assert not app.exception
+    assert not _refocus_scripts(app)

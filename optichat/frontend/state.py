@@ -51,6 +51,7 @@ class SessionStateManager:
             "feedback": {slot: [] for slot in get_args(FeedbackSlot)},
             "pending_prompt": None,
             "pending_chat": None,
+            "refocus_chat_input": False,
             "main_view_id": None,
             "main_view_slot": 0,
         }
@@ -89,6 +90,16 @@ class SessionStateManager:
     @pending_chat.setter
     def pending_chat(self, value: PendingChat | None) -> None:
         st.session_state["pending_chat"] = value
+
+    @property
+    def refocus_chat_input(self) -> bool:
+        """Whether the chat input gets the focus back, which it loses while it is
+        disabled waiting for a response."""
+        return st.session_state["refocus_chat_input"]
+
+    @refocus_chat_input.setter
+    def refocus_chat_input(self, value: bool) -> None:
+        st.session_state["refocus_chat_input"] = value
 
     @property
     def is_waiting_response(self) -> bool:
