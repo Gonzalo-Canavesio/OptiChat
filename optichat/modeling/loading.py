@@ -1,6 +1,5 @@
 import os
 import pickle
-import signal
 import subprocess
 import sys
 import traceback
@@ -15,7 +14,7 @@ from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import ModelChange
-from optichat.modeling.child import child_environment
+from optichat.modeling.child import child_environment, kill_tree
 from optichat.modeling.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
@@ -139,21 +138,27 @@ def run_in_child[T](
     message is `describe` of what it raised), does not finish within
     `wait_seconds` ("<label>: TimeoutError: <timeout_text> within N seconds"), or
     its process dies ("<label>: RuntimeError: <process_text> exited with code
-    N"). The process never outlives this call, nor does any process it started:
-    it runs in its own session and process group, killed when the call ends. It
-    starts from a clean explicit environment (child.child_environment), so the
-    server's API keys and tokens never reach it, not even in its initial
-    environment block.
+    N"). The process never outlives this call, nor (on Linux) does any process it
+    started (child.kill_tree). It stays in this process's group, so a Ctrl+C
+    reaches it as before, and on Linux it dies with this process. It starts from
+    a clean explicit environment (child.child_environment), so the server's API
+    keys and tokens never reach it, not even in its initial environment block.
     """
     read_descriptor, write_descriptor = os.pipe()
     receiver = Connection(read_descriptor, writable=False)
     try:
         process = subprocess.Popen(
-            [sys.executable, "-c", _BOOTSTRAP, str(write_descriptor), process_name],
+            [
+                sys.executable,
+                "-c",
+                _BOOTSTRAP,
+                str(write_descriptor),
+                str(os.getpid()),
+                process_name,
+            ],
             stdin=subprocess.PIPE,
             pass_fds=(write_descriptor,),
             env=child_environment(os.environ),
-            start_new_session=True,
         )
     except BaseException:
         receiver.close()
@@ -169,15 +174,16 @@ def run_in_child[T](
         try:
             result = receiver.recv()
         except EOFError:
-            _end(process)
+            _end(process, grace_seconds=_EXIT_GRACE_SECONDS)
             raise error(
                 f"{label}: RuntimeError: {process_text} exited with code "
                 f"{process.returncode}"
             ) from None
         # The child closes its end when it is done (EOF), then exits
         receiver.poll(_EXIT_GRACE_SECONDS)
+        _end(process, grace_seconds=_EXIT_GRACE_SECONDS)
     finally:
-        _end(process)
+        _end(process, grace_seconds=0)
         receiver.close()
 
     if result[0] == "error":
@@ -191,11 +197,11 @@ _BOOTSTRAP = (
     "import pickle, sys\n"
     "sys.path[:] = pickle.load(sys.stdin.buffer)\n"
     "from optichat.modeling.child import main\n"
-    "main(sys.stdin.buffer, int(sys.argv[1]))\n"
+    "main(sys.stdin.buffer, int(sys.argv[1]), int(sys.argv[2]))\n"
 )
 """The program of a run_in_child process: take this process's sys.path, then
 run optichat.modeling.child.main. Its arguments are the descriptor of the result
-pipe and the process name (only shown by ps)."""
+pipe, the pid of this process and the process name (only shown by ps)."""
 
 
 def _send_job(
@@ -217,16 +223,19 @@ def _send_job(
         pass
 
 
-def _end(process: subprocess.Popen[bytes]) -> None:
-    """Kill the child's whole process group (the child and every process it
-    started that stayed in it) and reap the child. The group is killed before
-    the child is reaped, so its id cannot belong to another process yet."""
+def _end(process: subprocess.Popen[bytes], *, grace_seconds: float) -> None:
+    """Let the child exit by itself within `grace_seconds` (so its exit code is
+    its own), then kill it with every process it started (child.kill_tree) and
+    reap it. The tree is killed before the child is reaped, so its pid cannot
+    belong to another process yet."""
     if process.returncode is not None:
         return
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+        process.wait(grace_seconds)
+        return
+    except subprocess.TimeoutExpired:
         pass
+    kill_tree(process.pid, include_root=True)
     process.wait()
 
 
