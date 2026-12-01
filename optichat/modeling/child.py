@@ -81,7 +81,18 @@ def main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
 
     Every process the job started is killed before the result pipe closes, so
     when run_in_child sees it close none of them is left, however the job ended
-    (a result, an exception, or sys.exit)."""
+    (a result, an exception, or sys.exit). A KeyboardInterrupt ends the process
+    with exit code 1, as the multiprocessing launcher did (CPython's own
+    handling would end it by SIGINT, code -2)."""
+    try:
+        _main(stdin, result_descriptor, parent)
+    except KeyboardInterrupt:
+        traceback.print_exc()
+        sys.exit(1)
+
+
+def _main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
+    """What main does, without its KeyboardInterrupt handling."""
     _prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
     if os.getppid() != parent:  # the server died before PR_SET_PDEATHSIG
         os._exit(1)
