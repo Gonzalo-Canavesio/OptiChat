@@ -1,11 +1,14 @@
+from collections.abc import Iterator
+
 import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import ButtonGroup, NumberInput
 
-from optichat.frontend.components.settings import profile_form
-from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
+from optichat.llm import catalog as llm_catalog
+from optichat.llm.models import AgentConfig, ProfileConfig
 from optichat.llm.profiles import get_llm_profiles
-from optichat.llm.providers.base import ProviderUnavailableError
+from optichat.llm.providers.base import ProviderModel, ProviderUnavailableError
+from optichat.llm.providers.litellm_map import litellm_reasoning_efforts
 from tests.frontend.helpers import (
     AGENT,
     CREDENTIAL,
@@ -41,29 +44,41 @@ def _max_tokens(agent: str) -> str:
     return f"Set max tokens for {agent} (Optional)"
 
 
+def _reasoning(agent: str) -> str:
+    return f"Set reasoning effort for {agent} (Optional)"
+
+
 def _profile(label: str = "Profile", **agents: AgentConfig) -> ProfileConfig:
     """A profile whose agents are AGENT unless given by their key."""
     return ProfileConfig(label=label, **{key: AGENT for key in AGENT_KEYS} | agents)
 
 
 @pytest.fixture(autouse=True)
-def catalog(monkeypatch, saved) -> dict[str, list[str] | Exception]:
+def catalog(monkeypatch, saved) -> Iterator[dict[str, list[str] | Exception]]:
     """The models each saved connection offers the agents, by connection label,
-    without reaching its provider; an exception given instead is raised."""
+    without reaching its provider; an exception given instead is raised.
+
+    Each model accepts tools and the reasoning efforts LiteLLM's map knows for it,
+    as the provider listing would say."""
     models: dict[str, list[str] | Exception] = {
         "Mine": ["gpt-4o", "gpt-4o-mini"],
         "Local": ["llama3"],
     }
+    labels = {CREDENTIAL.provider: "Mine", LOCAL.provider: "Local"}
 
-    def fetch(credential: LLMCredential) -> list[str]:
-        assert credential.label is not None  # saved connections always have one
-        offered = models[credential.label]
+    def fetch(provider: str, api_key: str | None) -> list[ProviderModel]:
+        offered = models[labels[provider]]
         if isinstance(offered, Exception):
             raise offered
-        return offered
+        return [
+            ProviderModel(model, True, litellm_reasoning_efforts(model))
+            for model in offered
+        ]
 
-    monkeypatch.setattr(profile_form, "fetch_agent_models", fetch)
-    return models
+    monkeypatch.setattr(llm_catalog, "fetch_provider_models", fetch)
+    llm_catalog._cached_models.cache_clear()
+    yield models
+    llm_catalog._cached_models.cache_clear()
 
 
 def _form_app():
@@ -216,8 +231,14 @@ def test_editing_a_profile_whose_agents_share_a_model_opens_it_in_simple_mode():
         AGENT.model_copy(update={"credential_label": "Local"}),
         AGENT.model_copy(update={"llm_model": "gpt-4o-mini"}),
         AGENT.model_copy(update={"max_tokens": 100}),
+        AGENT.model_copy(update={"reasoning_effort": "medium"}),
     ],
-    ids=["another connection", "another model", "max tokens"],
+    ids=[
+        "another connection",
+        "another model",
+        "max tokens",
+        "a reasoning effort",
+    ],
 )
 def test_editing_a_profile_with_an_agent_set_apart_opens_it_in_advanced_mode(agent):
     app = _run_form(_profile(generator_agent=agent))
@@ -226,12 +247,14 @@ def test_editing_a_profile_with_an_agent_set_apart_opens_it_in_advanced_mode(age
     assert _mode(app).value == "Advanced"
 
 
-def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent():
+def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent(catalog):
+    catalog["Mine"] = ["gpt-4o", "gpt-4o-mini", "gpt-5"]
     profile = _profile(
         root_agent=AgentConfig(
             credential_label="Mine",
-            llm_model="gpt-4o-mini",
+            llm_model="gpt-5",
             max_tokens=500,
+            reasoning_effort="high",
         ),
         illustrator_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
     )
@@ -247,11 +270,108 @@ def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent():
         )
         for agent in AGENTS
     ] == [
-        (CREDENTIAL, "gpt-4o-mini", 500),
+        (CREDENTIAL, "gpt-5", 500),
         (CREDENTIAL, "gpt-4o", None),
         (LOCAL, "llama3", None),
         (CREDENTIAL, "gpt-4o", None),
     ]
+
+    assert _reasoning_selectboxes(app) == [_reasoning("Root Agent")]
+    assert selectbox(app, _reasoning("Root Agent")).value == "high"
+
+
+def _reasoning_selectboxes(app: AppTest) -> list[str]:
+    return [s.label for s in app.selectbox if s.label.startswith("Set reasoning")]
+
+
+def test_the_reasoning_effort_is_offered_only_with_the_levels_the_model_accepts(
+    catalog,
+):
+    catalog["Mine"] = ["gpt-4o", "gpt-5", "o3-mini"]
+    app = _choose(_switch(_run_form(), "Advanced"), _connection("Root Agent"), LOCAL)
+    app = _choose(app, _model("Root Agent"), "llama3")
+    assert _reasoning_selectboxes(app) == []
+
+    app = _choose(app, _connection("Root Agent"), CREDENTIAL)
+    app = _choose(app, _model("Root Agent"), "gpt-4o")
+    assert not app.exception
+    assert _reasoning_selectboxes(app) == []
+
+    app = _choose(app, _model("Root Agent"), "gpt-5")
+    assert not app.exception
+    assert _reasoning_selectboxes(app) == [_reasoning("Root Agent")]
+    reasoning = selectbox(app, _reasoning("Root Agent"))
+    assert reasoning.options == ["Default", "minimal", "low", "medium", "high"]
+    assert reasoning.value is None
+
+    app = _choose(app, _model("Root Agent"), "o3-mini")
+    assert not app.exception
+    assert selectbox(app, _reasoning("Root Agent")).options == [
+        "Default",
+        "low",
+        "medium",
+        "high",
+    ]
+
+
+def test_the_simple_mode_never_offers_a_reasoning_effort(catalog):
+    catalog["Mine"] = ["gpt-5"]
+    app = _choose(_run_form(), CONNECTION, CREDENTIAL)
+    app = _choose(app, MODEL, "gpt-5")
+
+    assert not app.exception
+    assert _reasoning_selectboxes(app) == []
+
+
+def test_a_saved_effort_the_newly_chosen_model_does_not_accept_falls_back_to_default(
+    catalog,
+):
+    catalog["Mine"] = ["gpt-4o", "gpt-5", "o3-mini"]
+    minimal = AGENT.model_copy(
+        update={"llm_model": "gpt-5", "reasoning_effort": "minimal"}
+    )
+    app = _run_form(_profile(root_agent=minimal))
+    assert selectbox(app, _reasoning("Root Agent")).value == "minimal"
+
+    app = _choose(app, _model("Root Agent"), "o3-mini")
+    app, runs = click_counting_runs(app, "Save")
+
+    assert not app.exception
+    assert not app.error
+    assert get_llm_profiles()[0] == _profile(
+        root_agent=AGENT.model_copy(update={"llm_model": "o3-mini"})
+    )
+    assert runs == RERAN
+
+
+def test_a_saved_effort_a_profile_model_does_not_accept_is_shown_as_default(catalog):
+    catalog["Mine"] = ["gpt-4o", "o3-mini"]
+    minimal = AGENT.model_copy(
+        update={"llm_model": "o3-mini", "reasoning_effort": "minimal"}
+    )
+
+    app = _run_form(_profile(root_agent=minimal))
+
+    assert not app.exception
+    assert selectbox(app, _reasoning("Root Agent")).value is None
+
+
+def test_an_agent_whose_model_no_longer_reasons_is_saved_without_an_effort(catalog):
+    catalog["Mine"] = ["gpt-4o", "gpt-5"]
+    high = AGENT.model_copy(update={"llm_model": "gpt-5", "reasoning_effort": "high"})
+    app = _run_form(_profile(root_agent=high))
+
+    app = _choose(app, _model("Root Agent"), "gpt-4o")
+    assert _reasoning_selectboxes(app) == []
+    app, runs = click_counting_runs(app, "Save")
+
+    assert not app.exception
+    assert not app.error
+    assert get_llm_profiles() == [_profile(), INCOMPLETE_PROFILE]
+    assert successes(app) == [
+        "LLM profile **Profile** (before **Profile**) updated successfully!"
+    ]
+    assert runs == RERAN
 
 
 def test_in_advanced_mode_only_the_agent_whose_connection_fails_warns(catalog):
@@ -414,15 +534,19 @@ def test_saving_a_new_profile_in_simple_mode_gives_every_agent_its_model():
     assert runs == RERAN
 
 
-def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent():
+def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
+    catalog,
+):
+    catalog["Mine"] = ["gpt-4o", "gpt-5"]
     app = _switch(_run_form(), "Advanced")
     for agent in AGENTS:
         app = _choose(app, _connection(agent), CREDENTIAL)
         app = _choose(app, _model(agent), "gpt-4o")
     app = _choose(app, _connection("Expert Agent"), LOCAL)
     app = _choose(app, _model("Expert Agent"), "llama3")
+    app = _choose(app, _model("Root Agent"), "gpt-5")
     _number(app, _max_tokens("Generator Agent")).set_value(2000)
-    app = app.run()
+    app = _choose(app, _reasoning("Root Agent"), "medium")
 
     text_input(app, LABEL).input("New")
     app, runs = click_counting_runs(app, "Save")
@@ -431,6 +555,12 @@ def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
     assert not app.error
     assert get_llm_profiles()[-1] == _profile(
         "New",
+        root_agent=AGENT.model_copy(
+            update={
+                "llm_model": "gpt-5",
+                "reasoning_effort": "medium",
+            }
+        ),
         expert_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
         generator_agent=AGENT.model_copy(update={"max_tokens": 2000}),
     )

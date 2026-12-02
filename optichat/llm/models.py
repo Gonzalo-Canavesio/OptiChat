@@ -1,4 +1,8 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 class LLMCredential(BaseModel):
@@ -24,6 +28,13 @@ class AgentConfig(BaseModel):
         default=None,
         description="Optional maximum token limit for the agent's LLM model.",
         ge=1,
+    )
+    reasoning_effort: ReasoningEffort | None = Field(
+        default=None,
+        description=(
+            "Optional reasoning effort the agent's LLM model is asked for. "
+            "If not specified, the model will use its default reasoning effort."
+        ),
     )
 
     @property

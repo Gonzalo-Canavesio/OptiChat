@@ -3,9 +3,14 @@ from typing import NamedTuple
 import streamlit as st
 
 from optichat.frontend.state import queue_success
-from optichat.llm.catalog import fetch_agent_models
+from optichat.llm.catalog import fetch_agent_models, reasoning_efforts
 from optichat.llm.credentials import get_llm_credentials
-from optichat.llm.models import AgentConfig, LLMCredential, ProfileConfig
+from optichat.llm.models import (
+    AgentConfig,
+    LLMCredential,
+    ProfileConfig,
+    ReasoningEffort,
+)
 from optichat.llm.profiles import (
     add_llm_profile,
     remove_llm_profile,
@@ -26,6 +31,7 @@ class _AgentSelection(NamedTuple):
     credential: LLMCredential | None
     model: str | None
     max_tokens: int | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
 
 def _get_credential_index(
@@ -66,6 +72,7 @@ def _infer_profile_mode(existing_profile: ProfileConfig | None) -> str:
         a.credential_label == agents[0].credential_label
         and a.llm_model == agents[0].llm_model
         and a.max_tokens is None
+        and a.reasoning_effort is None
         for a in agents
     )
     return "Simple" if is_simple else "Advanced"
@@ -140,6 +147,9 @@ def _render_advanced_mode_agent_fields(
     agent_label: str, existing_agent: AgentConfig | None
 ) -> _AgentSelection:
     selection = _render_connection_and_model_fields(agent_label, existing_agent)
+    selected_reasoning_effort = _render_reasoning_effort_field(
+        selection, existing_agent
+    )
     selected_max_tokens = st.number_input(
         f"Set max tokens for {agent_label} (Optional)",
         min_value=1,
@@ -149,7 +159,32 @@ def _render_advanced_mode_agent_fields(
         key=f"{agent_label}_max_tokens_input",
     )
 
-    return selection._replace(max_tokens=selected_max_tokens)
+    return selection._replace(
+        max_tokens=selected_max_tokens,
+        reasoning_effort=selected_reasoning_effort,
+    )
+
+
+def _render_reasoning_effort_field(
+    selection: _AgentSelection, existing_agent: AgentConfig | None
+) -> ReasoningEffort | None:
+    if not selection.credential or not selection.model:
+        return None
+    levels = reasoning_efforts(selection.credential, selection.model)
+    if not levels:
+        return None
+    options: list[ReasoningEffort | None] = [None, *levels]
+    saved = existing_agent.reasoning_effort if existing_agent else None
+    return st.selectbox(
+        f"Set reasoning effort for {selection.agent_label} (Optional)",
+        options=options,
+        format_func=lambda effort: effort or "Default",
+        index=options.index(saved) if saved in options else 0,
+        help=(
+            f"Ask the {selection.agent_label}'s model to reason before answering. "
+        ),
+        key=f"{selection.agent_label}_reasoning_effort_selectbox",
+    )
 
 
 def _render_advanced_mode_fields(
@@ -185,6 +220,7 @@ def _build_profile(
             credential_label=selection.credential.label,
             llm_model=selection.model,
             max_tokens=selection.max_tokens,
+            reasoning_effort=selection.reasoning_effort,
         )
     return ProfileConfig(label=profile_label, **agents)
 
