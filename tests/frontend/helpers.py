@@ -18,17 +18,15 @@ AGENT = AgentConfig(credential_label="Mine", llm_model="gpt-4o")
 PROFILE = ProfileConfig(
     label="Profile",
     root_agent=AGENT,
-    expert_agent=AGENT,
+    modeler_agent=AGENT,
     illustrator_agent=AGENT,
-    generator_agent=AGENT,
 )
 # Its root agent has no connection or model, so the profile can't be used.
 INCOMPLETE_PROFILE = ProfileConfig(
     label="Profile Incomplete",
     root_agent=AgentConfig(credential_label="", llm_model=""),
-    expert_agent=AGENT,
+    modeler_agent=AGENT,
     illustrator_agent=AGENT,
-    generator_agent=AGENT,
 )
 
 

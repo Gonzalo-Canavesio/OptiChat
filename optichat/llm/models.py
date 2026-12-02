@@ -47,21 +47,17 @@ class ProfileConfig(BaseModel):
     root_agent: AgentConfig = Field(
         ..., description="Configuration for the Root Agent."
     )
-    expert_agent: AgentConfig = Field(
-        ..., description="Configuration for the Expert Agent."
+    modeler_agent: AgentConfig = Field(
+        ..., description="Configuration for the Modeler Agent."
     )
     illustrator_agent: AgentConfig = Field(
         ..., description="Configuration for the Illustrator Agent."
-    )
-    generator_agent: AgentConfig = Field(
-        ..., description="Configuration for the Generator Agent."
     )
 
     @property
     def enabled(self) -> bool:
         return (
             self.root_agent.enabled
-            and self.expert_agent.enabled
+            and self.modeler_agent.enabled
             and self.illustrator_agent.enabled
-            and self.generator_agent.enabled
         )

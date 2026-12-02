@@ -35,7 +35,7 @@ def create_modeler_agent(
     profile: ProfileConfig, versions: ChatVersions, solver: Solver
 ) -> Agent:
     """The modeler of `profile`: the modeling specialist that makes every
-    change to the model (S14), on the model of the profile's `generator_agent`.
+    change to the model (S14), on the model of the profile's `modeler_agent`.
 
     Root calls it as its tool `change_model` (an ADK AgentTool) with a
     ChangeRequest. Its tools, `list_components` and `get_component`, read
@@ -47,7 +47,7 @@ def create_modeler_agent(
     """
     return Agent(
         name=MODELER_NAME,
-        model=build_adk_model(profile.generator_agent),
+        model=build_adk_model(profile.modeler_agent),
         tools=[*modeler_tools(versions, solver)],
         input_schema=ChangeRequest,
         description=(

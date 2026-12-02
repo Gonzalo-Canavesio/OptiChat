@@ -6,7 +6,7 @@ from optichat.llm.store import (
     save_items,
 )
 
-_AGENT_FIELDS = ("root_agent", "expert_agent", "illustrator_agent", "generator_agent")
+_AGENT_FIELDS = ("root_agent", "modeler_agent", "illustrator_agent")
 
 
 def _get_llm_profiles_from_file() -> list[ProfileConfig]:

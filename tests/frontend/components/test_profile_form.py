@@ -24,8 +24,8 @@ from tests.frontend.helpers import (
     text_input,
 )
 
-AGENTS = ("Root Agent", "Expert Agent", "Illustrator Agent", "Generator Agent")
-AGENT_KEYS = ("root_agent", "expert_agent", "illustrator_agent", "generator_agent")
+AGENTS = ("Root Agent", "Modeler Agent", "Illustrator Agent")
+AGENT_KEYS = ("root_agent", "modeler_agent", "illustrator_agent")
 
 CONNECTION = "Connection (Required)"
 MODEL = "Select LLM model for the agents (Required)"
@@ -195,13 +195,30 @@ def test_a_connection_without_tool_calling_models_says_why_none_are_offered(cata
     assert selectbox(app, MODEL).options == []
 
 
+def test_the_advanced_mode_tells_what_each_agent_does_next_to_its_name():
+    app = _switch(_run_form(), "Advanced")
+
+    assert not app.exception
+    assert [s.proto.help for s in app.subheader] == [
+        "Chats with you: answers your questions about the model and its solutions, "
+        "and asks the Modeler Agent for every change to the model.",
+        "Changes the model when you ask what-if or why-not questions: writes the "
+        "code, tries it and solves the new version. Choose a model that is good at "
+        "writing code.",
+        "Reads the model, and its paper if you upload one, when you create a chat, "
+        "and writes the title and the description of the model the other agents "
+        "use. To upload PDF papers, choose a model that reads PDFs.",
+    ]
+
+
 def test_the_advanced_mode_shows_the_fields_of_each_agent_empty():
     app = _switch(_run_form(), "Advanced")
 
     assert not app.exception
     assert [[s.value for s in column.subheader] for column in app.columns] == [
-        ['"Root Agent" configuration', '"Expert Agent" configuration'],
-        ['"Illustrator Agent" configuration', '"Generator Agent" configuration'],
+        ['"Root Agent" configuration'],
+        ['"Modeler Agent" configuration'],
+        ['"Illustrator Agent" configuration'],
     ]
     assert [s.label for s in app.selectbox] == [
         label for agent in AGENTS for label in (_connection(agent), _model(agent))
@@ -241,7 +258,7 @@ def test_editing_a_profile_whose_agents_share_a_model_opens_it_in_simple_mode():
     ],
 )
 def test_editing_a_profile_with_an_agent_set_apart_opens_it_in_advanced_mode(agent):
-    app = _run_form(_profile(generator_agent=agent))
+    app = _run_form(_profile(modeler_agent=agent))
 
     assert not app.exception
     assert _mode(app).value == "Advanced"
@@ -273,7 +290,6 @@ def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent(cat
         (CREDENTIAL, "gpt-5", 500),
         (CREDENTIAL, "gpt-4o", None),
         (LOCAL, "llama3", None),
-        (CREDENTIAL, "gpt-4o", None),
     ]
 
     assert _reasoning_selectboxes(app) == [_reasoning("Root Agent")]
@@ -383,10 +399,11 @@ def test_in_advanced_mode_only_the_agent_whose_connection_fails_warns(catalog):
     assert not app.exception
     assert [[w.value for w in column.warning] for column in app.columns] == [
         [],
+        [],
         ["No models to choose from for **Local**. Ollama could not be reached."],
     ]
     assert selectbox(app, _model("Illustrator Agent")).options == []
-    assert selectbox(app, _model("Generator Agent")).options == [
+    assert selectbox(app, _model("Modeler Agent")).options == [
         "gpt-4o",
         "gpt-4o-mini",
     ]
@@ -399,8 +416,8 @@ def test_editing_a_profile_with_an_agent_without_a_connection_leaves_it_empty():
     assert _mode(app).value == "Advanced"
     assert selectbox(app, _connection("Root Agent")).value is None
     assert selectbox(app, _model("Root Agent")).value is None
-    assert selectbox(app, _connection("Expert Agent")).value == CREDENTIAL
-    assert selectbox(app, _model("Expert Agent")).value == "gpt-4o"
+    assert selectbox(app, _connection("Modeler Agent")).value == CREDENTIAL
+    assert selectbox(app, _model("Modeler Agent")).value == "gpt-4o"
 
 
 def test_editing_a_profile_whose_connection_was_deleted_shows_no_connection_or_model():
@@ -456,7 +473,7 @@ def test_switching_a_simple_profile_to_advanced_mode_shows_its_model_for_every_a
 def test_switching_an_advanced_profile_to_simple_mode_chooses_nothing():
     local = AgentConfig(credential_label="Local", llm_model="llama3")
 
-    app = _switch(_run_form(_profile(generator_agent=local)), "Simple")
+    app = _switch(_run_form(_profile(modeler_agent=local)), "Simple")
 
     assert not app.exception
     assert selectbox(app, CONNECTION).value is None
@@ -542,10 +559,10 @@ def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
     for agent in AGENTS:
         app = _choose(app, _connection(agent), CREDENTIAL)
         app = _choose(app, _model(agent), "gpt-4o")
-    app = _choose(app, _connection("Expert Agent"), LOCAL)
-    app = _choose(app, _model("Expert Agent"), "llama3")
+    app = _choose(app, _connection("Modeler Agent"), LOCAL)
+    app = _choose(app, _model("Modeler Agent"), "llama3")
     app = _choose(app, _model("Root Agent"), "gpt-5")
-    _number(app, _max_tokens("Generator Agent")).set_value(2000)
+    _number(app, _max_tokens("Illustrator Agent")).set_value(2000)
     app = _choose(app, _reasoning("Root Agent"), "medium")
 
     text_input(app, LABEL).input("New")
@@ -561,8 +578,8 @@ def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
                 "reasoning_effort": "medium",
             }
         ),
-        expert_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
-        generator_agent=AGENT.model_copy(update={"max_tokens": 2000}),
+        modeler_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
+        illustrator_agent=AGENT.model_copy(update={"max_tokens": 2000}),
     )
     assert successes(app) == ["LLM profile **New** added successfully!"]
     assert runs == RERAN
@@ -573,14 +590,14 @@ def test_saving_in_advanced_mode_names_the_first_agent_missing_its_model():
     for agent in ("Root Agent", "Illustrator Agent"):
         app = _choose(app, _connection(agent), CREDENTIAL)
         app = _choose(app, _model(agent), "gpt-4o")
-    app = _choose(app, _connection("Expert Agent"), CREDENTIAL)
+    app = _choose(app, _connection("Modeler Agent"), CREDENTIAL)
 
     text_input(app, LABEL).input("New")
     app, runs = click_counting_runs(app, "Save")
 
     assert not app.exception
     assert [e.value for e in app.error] == [
-        "Please provide both the connection and model for Expert Agent before saving."
+        "Please provide both the connection and model for Modeler Agent before saving."
     ]
     assert runs == 1
     assert get_llm_profiles() == [PROFILE, INCOMPLETE_PROFILE]

@@ -20,9 +20,25 @@ from optichat.llm.providers.base import ProviderVerificationError
 
 AGENTS = {
     "root_agent": "Root Agent",
-    "expert_agent": "Expert Agent",
+    "modeler_agent": "Modeler Agent",
     "illustrator_agent": "Illustrator Agent",
-    "generator_agent": "Generator Agent",
+}
+
+AGENT_HELP = {
+    "root_agent": (
+        "Chats with you: answers your questions about the model and its solutions, "
+        "and asks the Modeler Agent for every change to the model."
+    ),
+    "modeler_agent": (
+        "Changes the model when you ask what-if or why-not questions: writes the "
+        "code, tries it and solves the new version. Choose a model that is good at "
+        "writing code."
+    ),
+    "illustrator_agent": (
+        "Reads the model, and its paper if you upload one, when you create a chat, "
+        "and writes the title and the description of the model the other agents "
+        "use. To upload PDF papers, choose a model that reads PDFs."
+    ),
 }
 
 
@@ -190,13 +206,13 @@ def _render_reasoning_effort_field(
 def _render_advanced_mode_fields(
     existing_profile: ProfileConfig | None,
 ) -> dict[str, _AgentSelection]:
-    columns = st.columns(2, gap="large")
+    columns = st.columns(len(AGENTS), gap="large")
     selections: dict[str, _AgentSelection] = {}
 
-    for index, (key, agent_label) in enumerate(AGENTS.items()):
+    for column, (key, agent_label) in zip(columns, AGENTS.items(), strict=True):
         existing_agent = getattr(existing_profile, key) if existing_profile else None
-        with columns[index // 2]:
-            st.subheader(f'"{agent_label}" configuration')
+        with column:
+            st.subheader(f'"{agent_label}" configuration', help=AGENT_HELP[key])
             selections[key] = _render_advanced_mode_agent_fields(
                 agent_label, existing_agent
             )
