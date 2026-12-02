@@ -20,12 +20,6 @@ class AgentConfig(BaseModel):
     llm_model: str | None = Field(
         ..., description="The LLM model associated with the agent."
     )
-    temperature: float | None = Field(
-        default=None,
-        description="Optional temperature setting for the agent's LLM model.",
-        ge=0.0,
-        le=1.0,
-    )
     max_tokens: int | None = Field(
         default=None,
         description="Optional maximum token limit for the agent's LLM model.",

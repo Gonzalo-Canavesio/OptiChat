@@ -25,7 +25,6 @@ class _AgentSelection(NamedTuple):
     agent_label: str | None  # None when one selection is shared by every agent
     credential: LLMCredential | None
     model: str | None
-    temperature: float | None = None
     max_tokens: int | None = None
 
 
@@ -66,7 +65,6 @@ def _infer_profile_mode(existing_profile: ProfileConfig | None) -> str:
     is_simple = all(
         a.credential_label == agents[0].credential_label
         and a.llm_model == agents[0].llm_model
-        and a.temperature is None
         and a.max_tokens is None
         for a in agents
     )
@@ -142,18 +140,6 @@ def _render_advanced_mode_agent_fields(
     agent_label: str, existing_agent: AgentConfig | None
 ) -> _AgentSelection:
     selection = _render_connection_and_model_fields(agent_label, existing_agent)
-    selected_temperature = st.number_input(
-        f"Set temperature for {agent_label} (Optional)",
-        min_value=0.0,
-        max_value=1.0,
-        value=existing_agent.temperature if existing_agent else None,
-        step=0.1,
-        help=(
-            f"Set the temperature for the {agent_label}. "
-            "Lower values make the model more deterministic."
-        ),
-        key=f"{agent_label}_temperature_input",
-    )
     selected_max_tokens = st.number_input(
         f"Set max tokens for {agent_label} (Optional)",
         min_value=1,
@@ -163,9 +149,7 @@ def _render_advanced_mode_agent_fields(
         key=f"{agent_label}_max_tokens_input",
     )
 
-    return selection._replace(
-        temperature=selected_temperature, max_tokens=selected_max_tokens
-    )
+    return selection._replace(max_tokens=selected_max_tokens)
 
 
 def _render_advanced_mode_fields(
@@ -200,7 +184,6 @@ def _build_profile(
         agents[key] = AgentConfig(
             credential_label=selection.credential.label,
             llm_model=selection.model,
-            temperature=selection.temperature,
             max_tokens=selection.max_tokens,
         )
     return ProfileConfig(label=profile_label, **agents)

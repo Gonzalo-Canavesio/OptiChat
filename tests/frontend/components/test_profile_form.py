@@ -37,10 +37,6 @@ def _model(agent: str) -> str:
     return f"Select LLM model for {agent} (Required)"
 
 
-def _temperature(agent: str) -> str:
-    return f"Set temperature for {agent} (Optional)"
-
-
 def _max_tokens(agent: str) -> str:
     return f"Set max tokens for {agent} (Optional)"
 
@@ -197,7 +193,7 @@ def test_the_advanced_mode_shows_the_fields_of_each_agent_empty():
     ]
     assert all(s.value is None for s in app.selectbox)
     assert [n.label for n in app.number_input] == [
-        label for agent in AGENTS for label in (_temperature(agent), _max_tokens(agent))
+        _max_tokens(agent) for agent in AGENTS
     ]
     assert all(n.value is None for n in app.number_input)
 
@@ -219,10 +215,9 @@ def test_editing_a_profile_whose_agents_share_a_model_opens_it_in_simple_mode():
     [
         AGENT.model_copy(update={"credential_label": "Local"}),
         AGENT.model_copy(update={"llm_model": "gpt-4o-mini"}),
-        AGENT.model_copy(update={"temperature": 0.5}),
         AGENT.model_copy(update={"max_tokens": 100}),
     ],
-    ids=["another connection", "another model", "a temperature", "max tokens"],
+    ids=["another connection", "another model", "max tokens"],
 )
 def test_editing_a_profile_with_an_agent_set_apart_opens_it_in_advanced_mode(agent):
     app = _run_form(_profile(generator_agent=agent))
@@ -236,7 +231,6 @@ def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent():
         root_agent=AgentConfig(
             credential_label="Mine",
             llm_model="gpt-4o-mini",
-            temperature=0.3,
             max_tokens=500,
         ),
         illustrator_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
@@ -249,15 +243,14 @@ def test_editing_a_profile_in_advanced_mode_shows_the_settings_of_each_agent():
         (
             selectbox(app, _connection(agent)).value,
             selectbox(app, _model(agent)).value,
-            _number(app, _temperature(agent)).value,
             _number(app, _max_tokens(agent)).value,
         )
         for agent in AGENTS
     ] == [
-        (CREDENTIAL, "gpt-4o-mini", 0.3, 500),
-        (CREDENTIAL, "gpt-4o", None, None),
-        (LOCAL, "llama3", None, None),
-        (CREDENTIAL, "gpt-4o", None, None),
+        (CREDENTIAL, "gpt-4o-mini", 500),
+        (CREDENTIAL, "gpt-4o", None),
+        (LOCAL, "llama3", None),
+        (CREDENTIAL, "gpt-4o", None),
     ]
 
 
@@ -337,7 +330,6 @@ def test_switching_a_simple_profile_to_advanced_mode_shows_its_model_for_every_a
     for agent in AGENTS:
         assert selectbox(app, _connection(agent)).value == CREDENTIAL
         assert selectbox(app, _model(agent)).value == "gpt-4o"
-        assert _number(app, _temperature(agent)).value is None
         assert _number(app, _max_tokens(agent)).value is None
 
 
@@ -429,7 +421,6 @@ def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
         app = _choose(app, _model(agent), "gpt-4o")
     app = _choose(app, _connection("Expert Agent"), LOCAL)
     app = _choose(app, _model("Expert Agent"), "llama3")
-    _number(app, _temperature("Root Agent")).set_value(0.7)
     _number(app, _max_tokens("Generator Agent")).set_value(2000)
     app = app.run()
 
@@ -440,7 +431,6 @@ def test_saving_a_new_profile_in_advanced_mode_keeps_the_settings_of_each_agent(
     assert not app.error
     assert get_llm_profiles()[-1] == _profile(
         "New",
-        root_agent=AGENT.model_copy(update={"temperature": 0.7}),
         expert_agent=AgentConfig(credential_label="Local", llm_model="llama3"),
         generator_agent=AGENT.model_copy(update={"max_tokens": 2000}),
     )

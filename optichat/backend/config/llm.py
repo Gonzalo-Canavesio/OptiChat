@@ -24,8 +24,6 @@ def get_litellm_params(agent_config: AgentConfig) -> dict[str, Any]:
     params: dict[str, Any] = {"model": agent_config.llm_model}
     if credential.api_key:
         params["api_key"] = credential.api_key
-    if agent_config.temperature is not None:
-        params["temperature"] = agent_config.temperature
     if agent_config.max_tokens is not None:
         params["max_tokens"] = agent_config.max_tokens
     return params
