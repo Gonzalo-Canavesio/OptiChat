@@ -3,7 +3,10 @@ make_change, the only tool that changes the model (S14)."""
 
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
 from google.adk.tools import ToolContext
@@ -21,8 +24,41 @@ from optichat.backend.agents.root.tools import (
 from optichat.modeling import what_if
 from optichat.modeling.changes import InvalidChangeError, ModelChange
 from optichat.modeling.solvers import Solver
+from optichat.modeling.structure import ModelStructure
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class CreatedSolution:
+    """A version make_change created and saved: its name, its structure (with
+    its solution) and its parent's, as make_change read them."""
+
+    name: str
+    structure: ModelStructure
+    parent_name: str
+    parent: ModelStructure
+
+
+_created_versions: ContextVar[list[CreatedSolution] | None] = ContextVar(
+    "created_versions", default=None
+)
+"""Where make_change records each version it creates, for the change_model call
+it runs in (S21); None outside one. A context variable, so each change_model
+call, and the modeler run inside it (ADK copies the context into the tasks and
+threads it runs tools in), has its own list."""
+
+
+@contextmanager
+def recording_created_versions() -> Iterator[list[CreatedSolution]]:
+    """The versions make_change creates within the `with` block, in order."""
+    created: list[CreatedSolution] = []
+    token = _created_versions.set(created)
+    try:
+        yield created
+    finally:
+        _created_versions.reset(token)
+
 
 MAX_FAILED_CHANGES = 3
 """Most failed make_change calls of one modeler run (one change_model call);
@@ -269,6 +305,13 @@ async def _make_change(
             created.warnings,
             created.relaxation,
         )
+        recorder = _created_versions.get()
+        if recorder is not None:
+            recorder.append(
+                CreatedSolution(
+                    created.info.name, created.structure, structure.version, parent
+                )
+            )
         return {"result": result}, "created"
     except Exception:
         logger.exception("The tool make_change failed")

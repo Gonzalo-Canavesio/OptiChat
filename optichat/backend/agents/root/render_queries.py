@@ -257,6 +257,139 @@ def render_created_version(
     return "\n".join(lines) + "\n"
 
 
+SOLUTION_ENTRIES = MAX_ENTRIES
+"""Most variable instances the solution of a created version lists (S21), as
+many as one get_component page; a longer list ends with how many more there are
+and where to read them."""
+
+
+def render_created_solution(
+    name: str,
+    structure: ModelStructure,
+    parent_name: str,
+    parent: ModelStructure | None,
+) -> str:
+    """The solution of the version `name` make_change created, `structure`, as
+    Markdown, for root (S21): every variable instance whose value changed from
+    its parent `parent_name` (`parent`, None if it could not be read), those
+    that became 0 included, and every other nonzero one, in one list with each
+    variable's instances together, in the model's order (S24); a changed one
+    ends with the parent's value. Each is named and written as the read tools
+    do. At most SOLUTION_ENTRIES of them, every changed one first, then how
+    many more there are, per variable, and to read them with get_component. A
+    value counts as changed or nonzero as compare_versions counts it: beyond
+    VALUE_TOLERANCE. Without a solution, it says so instead; without a parent
+    solution, it lists the nonzero values only."""
+    title = f"## Solution of {_code(name)}"
+    status = structure.solution.status
+    if not has_solution(status):
+        return (
+            f"{title}\n\nIt has no solution (solver result: {status}), so it has no "
+            "variable values to list.\n"
+        )
+    compared = parent is not None and has_solution(parent.solution.status)
+    before: dict[tuple[str, Index], float | None] = {}
+    if compared and parent is not None:
+        before = {
+            (variable.name, entry.index): entry.value
+            for variable in parent.variables
+            for entry in variable.values
+        }
+    # (variable name, line, changed), in the model's order
+    entries: list[tuple[str, str, bool]] = []
+    for variable in structure.variables:
+        for entry in variable.values:
+            value = entry.value
+            if value is None:
+                continue
+            shown = f"- {_code(_instance_name(variable.name, entry.index))} = "
+            shown += _number(value)
+            nonzero = abs(value) > VALUE_TOLERANCE
+            key = (variable.name, entry.index)
+            note = None
+            if not compared:
+                pass
+            elif key not in before:
+                note = "new in this version"
+            elif (old := before[key]) is None:
+                note = "the parent has none"
+            elif abs(value - old) > VALUE_TOLERANCE * max(1.0, abs(value), abs(old)):
+                entries.append((variable.name, f"{shown} (was {_number(old)})", True))
+                continue
+            if nonzero:
+                shown += f" ({note})" if note else ""
+                entries.append((variable.name, shown, note is not None))
+    parent_code = _code(parent_name)
+    changed = sum(1 for _, _, is_changed in entries if is_changed)
+    if compared:
+        if not entries:
+            return (
+                f"{title}\n\nNo variable value changed from its parent "
+                f"{parent_code}, and every one is 0.\n"
+            )
+        intro = (
+            f"The variable values of {_code(name)} that changed from its parent "
+            f"{parent_code} or are nonzero, exactly as get_component gives them, "
+            "each variable's values together; a changed one ends with its value "
+            f"in {parent_code}. Every other one is 0 in both versions."
+        )
+        heading = f"Values ({len(entries):,}; {changed:,} changed from {parent_code}):"
+    else:
+        why = (
+            "has no solution"
+            if parent is not None
+            else "could not be read, so there is no solution"
+        )
+        if not entries:
+            return (
+                f"{title}\n\nNo variable has a nonzero value, and its parent "
+                f"{parent_code} {why} to compare with.\n"
+            )
+        intro = (
+            f"The nonzero variable values of {_code(name)}, exactly as "
+            f"get_component gives them; its parent {parent_code} {why} to compare "
+            "them with."
+        )
+        heading = f"Nonzero ({len(entries):,}):"
+    # The cap keeps every changed value (up to it), then the first other ones
+    room = max(0, SOLUTION_ENTRIES - changed)
+    kept: list[bool] = []
+    for _, _, is_changed in entries:
+        keep = is_changed or room > 0
+        if not is_changed and keep:
+            room -= 1
+        kept.append(keep)
+    if changed > SOLUTION_ENTRIES:
+        kept = [False] * len(entries)
+        for position in [p for p, e in enumerate(entries) if e[2]][:SOLUTION_ENTRIES]:
+            kept[position] = True
+    lines = [title, "", intro, "", heading]
+    lines += [shown for (_, shown, _), keep in zip(entries, kept) if keep]
+    left = [
+        variable_name for (variable_name, _, _), keep in zip(entries, kept) if not keep
+    ]
+    if left:
+        per_variable: dict[str, int] = {}
+        for variable_name in left:
+            per_variable[variable_name] = per_variable.get(variable_name, 0) + 1
+        counts = ", ".join(
+            f"{_code(variable_name)}: {count:,}"
+            for variable_name, count in per_variable.items()
+        )
+        among = (
+            "every changed one among them"
+            if changed <= SOLUTION_ENTRIES
+            else "all of them changed ones"
+        )
+        lines += [
+            "",
+            f"Only {SOLUTION_ENTRIES:,} of these {len(entries):,} values are "
+            f"listed, {among}; {len(left):,} more are not ({counts}). Read them "
+            f'with get_component and version "{name}".',
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def _relaxation(relaxation: Relaxation) -> list[str]:
     """The lines about what a version's relaxed constraints did; none when it
     has no solution."""

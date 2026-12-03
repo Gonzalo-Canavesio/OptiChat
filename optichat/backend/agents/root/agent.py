@@ -1,7 +1,6 @@
 from google.adk.agents import Agent
-from google.adk.tools.agent_tool import AgentTool
 
-from optichat.backend.agents.modeler.agent import create_modeler_agent
+from optichat.backend.agents.modeler.agent import create_change_model_tool
 from optichat.backend.agents.root.prompt import ROOT_PROMPT
 from optichat.backend.agents.root.tools import ChatVersions, model_tools
 from optichat.backend.config.llm import build_adk_model
@@ -23,16 +22,16 @@ def create_root_agent(
     (optichat/backend/agents/modeler), an AgentTool that takes the change in
     words and the version, changes it, solves it with `solver`, the solver of
     the run's message, and saves the result as a new version the other tools
-    read. It has no callbacks, and writes nothing to the session state: it
-    answers from what its messages tell it about the model and what its tools
-    read.
+    read; its answer ends with that version's solution (S21). It has no
+    callbacks, and writes nothing to the session state: it answers from what
+    its messages tell it about the model and what its tools read.
     """
     return Agent(
         name="root_agent",
         model=build_adk_model(profile.root_agent),
         tools=[
             *model_tools(versions),
-            AgentTool(agent=create_modeler_agent(profile, versions, solver)),
+            create_change_model_tool(profile, versions, solver),
         ],
         description=(
             "OptiChat's assistant: explains an optimization model and its solution "

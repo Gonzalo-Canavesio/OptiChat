@@ -1,12 +1,19 @@
 from collections.abc import Callable
+from typing import Any
 
 from google.adk.agents import Agent
 from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.tools import ToolContext
+from google.adk.tools.agent_tool import AgentTool
 from pydantic import BaseModel, Field
 
 from optichat.backend.agents.modeler.prompt import MODELER_PROMPT
 from optichat.backend.agents.modeler.source import model_source
-from optichat.backend.agents.modeler.tools import modeler_tools
+from optichat.backend.agents.modeler.tools import (
+    modeler_tools,
+    recording_created_versions,
+)
+from optichat.backend.agents.root.render_queries import render_created_solution
 from optichat.backend.agents.root.tools import ChatVersions
 from optichat.backend.config.llm import build_adk_model
 from optichat.llm.models import ProfileConfig
@@ -47,7 +54,8 @@ def create_modeler_agent(
     `solver`, the solver of the run's message, and saves the result as a new
     version, at most 3 failed attempts per request and none after a version
     that could not be created. Its answer, the text
-    make_change returned or why no version was created, is what root gets.
+    make_change returned or why no version was created, is what root gets;
+    root's tool (ChangeModelTool) appends the solution of a created version.
 
     Its instruction is MODELER_PROMPT followed by the source of the model the
     chat loaded, the files in `versions.model_dir` (S15), read on its first
@@ -78,6 +86,38 @@ def create_modeler_agent(
         ),
         instruction=_instruction_with_source(versions),
     )
+
+
+class ChangeModelTool(AgentTool):
+    """Root's tool `change_model`: the modeler as an ADK AgentTool, with the
+    AgentTool's name, input schema, description and nested run, whose answer
+    ends with the solution of each version the modeler created during the call
+    (S21): render_created_solution of what make_change recorded, appended here
+    rather than retyped by the modeler, whose output tokens are the slow part.
+    Without a created version, the modeler's answer as it is."""
+
+    async def run_async(
+        self, *, args: dict[str, Any], tool_context: ToolContext
+    ) -> Any:
+        with recording_created_versions() as created:
+            answer = await super().run_async(args=args, tool_context=tool_context)
+        if not created or not isinstance(answer, str):
+            return answer
+        solutions = "\n".join(
+            render_created_solution(
+                version.name, version.structure, version.parent_name, version.parent
+            )
+            for version in created
+        )
+        return f"{answer.rstrip()}\n\n{solutions}"
+
+
+def create_change_model_tool(
+    profile: ProfileConfig, versions: ChatVersions, solver: Solver
+) -> ChangeModelTool:
+    """Root's tool `change_model`: the modeler of create_modeler_agent, whose
+    answer ends with the solution of the version it created."""
+    return ChangeModelTool(agent=create_modeler_agent(profile, versions, solver))
 
 
 def _instruction_with_source(
