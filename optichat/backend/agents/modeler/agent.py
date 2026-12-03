@@ -1,7 +1,11 @@
+from collections.abc import Callable
+
 from google.adk.agents import Agent
+from google.adk.agents.readonly_context import ReadonlyContext
 from pydantic import BaseModel, Field
 
 from optichat.backend.agents.modeler.prompt import MODELER_PROMPT
+from optichat.backend.agents.modeler.source import model_source
 from optichat.backend.agents.modeler.tools import modeler_tools
 from optichat.backend.agents.root.tools import ChatVersions
 from optichat.backend.config.llm import build_adk_model
@@ -44,6 +48,12 @@ def create_modeler_agent(
     version, at most 3 failed attempts per request and none after a version
     that could not be created. Its answer, the text
     make_change returned or why no version was created, is what root gets.
+
+    Its instruction is MODELER_PROMPT followed by the source of the model the
+    chat loaded, the files in `versions.model_dir` (S15), read on its first
+    request; without them, MODELER_PROMPT alone. It is an instruction provider,
+    so ADK does not fill `{name}` placeholders in it: the source's braces reach
+    the model as written.
     """
     return Agent(
         name=MODELER_NAME,
@@ -66,5 +76,20 @@ def create_modeler_agent(
             "version, why (an error, or what is missing from the request: ask "
             "the user for it). Solving may take a while."
         ),
-        instruction=MODELER_PROMPT,
+        instruction=_instruction_with_source(versions),
     )
+
+
+def _instruction_with_source(
+    versions: ChatVersions,
+) -> Callable[[ReadonlyContext], str]:
+    """The modeler's instruction provider: MODELER_PROMPT with the model's
+    source, read once, on the first request of the agent (built for each run)."""
+    source: list[str] = []
+
+    def instruction(context: ReadonlyContext) -> str:
+        if not source:
+            source.append(model_source(versions.model_dir, versions.base_version))
+        return MODELER_PROMPT + source[0]
+
+    return instruction

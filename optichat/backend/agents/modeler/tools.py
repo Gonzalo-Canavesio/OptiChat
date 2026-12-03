@@ -186,7 +186,22 @@ def modeler_tools(
                 the model of the version, and must leave in `model` the model
                 to solve. A code change must be the only change of its call;
                 an error it raises comes back as a version that could not be
-                created.
+                created. A new option in Pyomo (a new member of a set, e.g. a
+                new plant): add its index to the set and to every set of pairs
+                built from it (model.P.add('new'); model.PR.add(('new',
+                'r1'))), set its parameter data
+                (model.unit_cost['new', 'r1'] = 9.5), add its instances of the
+                constraints indexed by that set (model.cap['new', 'r1'] =
+                model.make['new', 'r1'] <= model.limit['new', 'r1']), then
+                rebuild every constraint and the objective that sums over that
+                set, since one built before keeps only the old members:
+                set_value a single constraint (model.balance.set_value(
+                model.need == sum(model.make[k] for k in model.PR))), or
+                deactivate the old one and add a new one over the new members
+                (model.total.deactivate(); model.total_all =
+                pyo.Constraint(expr=...)). Build new components beside the old
+                ones: never delete a variable or other component that a
+                constraint or the objective still uses.
                 No "*" in an index: each change names one entry; give one
                 change per entry, at most one per entry and side.
             version: The model version to change, as the request gives it

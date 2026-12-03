@@ -125,9 +125,15 @@ class ChatVersions:
     so a version created later in the same run can be read.
     """
 
-    def __init__(self, model_objects_dir: Path, base_version: str):
+    def __init__(
+        self,
+        model_objects_dir: Path,
+        base_version: str,
+        model_dir: Path | None = None,
+    ):
         self._model_objects_dir = model_objects_dir
         self._base_version = base_version
+        self._model_dir = model_dir or _chat_model_dir(model_objects_dir)
         self._lock = threading.Lock()
         self._structures: dict[str, ChatStructure] = {}
 
@@ -139,6 +145,12 @@ class ChatVersions:
     def model_objects_dir(self) -> Path:
         """The directory holding one directory per version."""
         return self._model_objects_dir
+
+    @property
+    def model_dir(self) -> Path | None:
+        """The directory holding the files the chat loaded (the model file and
+        those uploaded with it), None when it is not known."""
+        return self._model_dir
 
     def structure(self, version: str) -> ChatStructure | None:
         """The structure of `version`; None if the chat has no such version."""
@@ -172,6 +184,18 @@ class ChatVersions:
         except (OSError, ValueError):
             return False
         return True
+
+
+def _chat_model_dir(model_objects_dir: Path) -> Path | None:
+    """The directory of the chat's uploaded files, by ChatStore's layout of a
+    chat (optichat/backend/chats.py): <chat>/model beside
+    <chat>/artifacts/model_objects; None for a directory outside that layout."""
+    if model_objects_dir.name != "model_objects":
+        return None
+    artifacts = model_objects_dir.parent
+    if artifacts.name != "artifacts":
+        return None
+    return artifacts.parent / "model"
 
 
 def component_tools(
