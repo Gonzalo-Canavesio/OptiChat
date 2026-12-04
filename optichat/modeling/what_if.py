@@ -9,9 +9,12 @@ model; GAMSPy runs its model file again and reapplies every change since the bas
 version.
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
+import tempfile
 import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,6 +23,7 @@ from pathlib import Path
 
 from optichat.modeling.changes import (
     CODE_FILE_NAME,
+    CodeChange,
     InvalidChangeError,
     ModelChange,
     change_warnings,
@@ -53,7 +57,16 @@ an infeasibility diagnosis and its margin)."""
 class VersionError(Exception):
     """A new version could not be created after it was named (its solve failed,
     took too long or its process died); the message describes why, for the user.
-    The failed version is removed, so it is never listed."""
+    The failed version is removed, so it is never listed.
+
+    `raised_in_child` tells the failures the child itself raised (restoring,
+    changing, solving or saving the model failed, e.g. a code change's code
+    raised or built a model the solve rejects) from those it did not (it took
+    too long or its process died)."""
+
+    def __init__(self, message: str, *, raised_in_child: bool = False) -> None:
+        super().__init__(message)
+        self.raised_in_child = raised_in_child
 
 
 @dataclass(frozen=True)
@@ -153,6 +166,104 @@ def _failure_label(parent: str) -> str:
     return f"Could not create a new version of '{parent}'"
 
 
+MAX_TRIAL_OUTPUT = 8000
+"""Most characters of a trial's prints try_code returns: the last ones, after a
+note saying how many were cut before them."""
+
+
+@dataclass(frozen=True)
+class TriedCode:
+    """What a code trial (try_code) did on its scratch copy."""
+
+    output: str
+    """What the code printed, its last MAX_TRIAL_OUTPUT characters at most."""
+    structure: ModelStructure | None
+    """The solved scratch model's content (its solution included); None when the
+    trial did not solve it or its code raised."""
+    error: str | None
+    """Why the code failed (its line and error), None when it ran."""
+
+
+def try_code(
+    directory: Path,
+    parent: str,
+    code: str,
+    solver: Solver,
+    *,
+    solve: bool = True,
+) -> TriedCode:
+    """Run `code` on a scratch copy of the version `parent` in <directory>, as a
+    code change would (with `model` and the language's names), solve it with
+    `solver` unless `solve` is False, and return its prints, the solved
+    structure and its error; nothing is saved and no version is created
+    (odd/tasks/modeler-repl-variants.md, S2).
+
+    It runs in a child process from a temporary directory, removed afterwards,
+    so whatever the code writes is gone. Raise FileNotFoundError if `parent`
+    has no saved structure, InvalidChangeError if the code cannot be a code
+    change (e.g. too long), and VersionError if the child takes too long, dies,
+    or cannot restore the version; an error of the code itself, or of solving
+    what it built, comes back in the result with the prints before it.
+    """
+    directory = Path(directory).resolve()
+    structure = load_structure(directory, parent)
+    (change,) = validate_changes(
+        structure, [CodeChange(description="trial", code=code)]
+    )
+    scratch = Path(tempfile.mkdtemp(prefix="optichat-trial-"))
+    try:
+        return run_in_child(
+            _try_code_in_process,
+            (directory, parent, scratch, change, solver, solve),
+            process_name=f"optichat-trial-{parent}",
+            wait_seconds=VERSION_WAIT_SECONDS,
+            describe=partial(_describe_error, parent=parent),
+            label=_trial_label(parent),
+            timeout_text="the trial did not finish",
+            process_text="the trial process",
+            error=_child_error,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _try_code_in_process(
+    directory: Path,
+    parent: str,
+    scratch: Path,
+    change: ModelChange,
+    solver: Solver,
+    do_solve: bool,
+) -> TriedCode:
+    """What try_code does in its child: restore `parent`, then, capturing what
+    it prints, apply the code `change` and solve the result if `do_solve`."""
+    os.chdir(scratch)
+    model = restore_model(directory, parent)
+    printed = io.StringIO()
+    structure = None
+    error = None
+    with contextlib.redirect_stdout(printed):
+        try:
+            model = language_of(model).apply_changes(model, (change,))
+            if do_solve:
+                structure = solve(model, solver).structure()
+        except Exception as e:
+            error = _raised_description(e, parent, label=_trial_label(parent))
+    return TriedCode(_last_output(printed.getvalue()), structure, error)
+
+
+def _trial_label(parent: str) -> str:
+    return f"The trial on '{parent}' failed"
+
+
+def _last_output(text: str) -> str:
+    """`text`, or its last MAX_TRIAL_OUTPUT characters after a note."""
+    if len(text) <= MAX_TRIAL_OUTPUT:
+        return text
+    cut = len(text) - MAX_TRIAL_OUTPUT
+    return f"[the first {cut} characters of the output are cut]\n" + text[cut:]
+
+
 _INVALID_CHANGE = "\x00InvalidChangeError\x00"
 """Starts the description of an InvalidChangeError the child raised (a change
 only the model itself can tell is invalid, e.g. a GAMS instance a condition
@@ -162,32 +273,48 @@ leaves out), followed by its position, entry and reason as JSON."""
 def _describe_error(error: Exception, parent: str) -> str:
     """'Could not create a new version of '<parent>': Type: message', with
     "the change's code, line N: " before 'Type' and only the message's last
-    line when a code change's code raised it (at its line N); for an
-    InvalidChangeError, what _child_error rebuilds it from."""
+    line when a code change's code raised it (at its line N), after
+    _RAISED_IN_CHILD; for an InvalidChangeError, what _child_error rebuilds it
+    from."""
     if isinstance(error, InvalidChangeError):
         return _INVALID_CHANGE + json.dumps([error.position, error.entry, error.reason])
+    return _RAISED_IN_CHILD + _raised_description(error, parent)
+
+
+def _raised_description(
+    error: Exception, parent: str, label: str | None = None
+) -> str:
+    label = label or _failure_label(parent)
     lines = [
         frame.lineno
         for frame in traceback.extract_tb(error.__traceback__)
         if frame.filename == CODE_FILE_NAME
     ]
     if not lines:
-        return f"{_failure_label(parent)}: {type(error).__name__}: {error}"
+        return f"{label}: {type(error).__name__}: {error}"
     # Only the message's last line: the rest may quote the code, which the chat
     # never shows (design §3)
     text = str(error).strip().splitlines()
     last = text[-1].strip() if text else ""
     return (
-        f"{_failure_label(parent)}: the change's code, line {lines[-1]}: "
+        f"{label}: the change's code, line {lines[-1]}: "
         f"{type(error).__name__}: {last}"
     )
+
+
+_RAISED_IN_CHILD = "\x00raised\x00"
+"""Starts the description of any other error the child raised, so it is told
+apart from a timeout or a dead process (run_in_child's own descriptions)."""
 
 
 def _child_error(description: str) -> Exception:
     """The error create_version raises for a child's failure `description`:
     the InvalidChangeError the child raised, so the user gets the same message
-    as for one validate_changes rejects, or else a VersionError."""
+    as for one validate_changes rejects, or else a VersionError, which tells
+    whether the child raised it."""
     if description.startswith(_INVALID_CHANGE):
         position, entry, reason = json.loads(description[len(_INVALID_CHANGE) :])
         return InvalidChangeError(position, entry, reason)
+    if description.startswith(_RAISED_IN_CHILD):
+        return VersionError(description[len(_RAISED_IN_CHILD) :], raised_in_child=True)
     return VersionError(description)
