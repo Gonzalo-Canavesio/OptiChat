@@ -43,18 +43,22 @@ class ChangeRequest(BaseModel):
 
 
 def create_modeler_agent(
-    profile: ProfileConfig, versions: ChatVersions, solver: Solver
+    profile: ProfileConfig,
+    versions: ChatVersions,
+    solver: Solver,
 ) -> Agent:
     """The modeler of `profile`: the modeling specialist that makes every
     change to the model (S14), on the model of the profile's `modeler_agent`.
 
     Root calls it as its tool `change_model` (an ADK AgentTool) with a
     ChangeRequest. Its tools, `list_components` and `get_component`, read
-    `versions` as root's do; `make_change` changes one of them, solves it with
-    `solver`, the solver of the run's message, and saves the result as a new
-    version, at most 3 failed attempts per request and none after a version
-    that could not be created. Its answer, the text
-    make_change returned or why no version was created, is what root gets;
+    `versions` as root's do; `try_code` runs code on a scratch copy of one of
+    them without saving it, at most 10 trials per request; `make_code_change`
+    changes one of them with code, solves it with `solver`, the solver of the
+    run's message, and saves the result as a new version: one version per
+    request, at most 3 failed attempts, and none after a version no other call
+    can fix (it took too long or its process died). Its answer, the text
+    make_code_change returned or why no version was created, is what root gets;
     root's tool (ChangeModelTool) appends the solution of a created version.
 
     Its instruction is MODELER_PROMPT followed by the source of the model the
@@ -84,7 +88,7 @@ def create_modeler_agent(
             "version, why (an error, or what is missing from the request: ask "
             "the user for it). Solving may take a while."
         ),
-        instruction=_instruction_with_source(versions),
+        instruction=_instruction_with_source(versions, MODELER_PROMPT),
     )
 
 
@@ -92,7 +96,7 @@ class ChangeModelTool(AgentTool):
     """Root's tool `change_model`: the modeler as an ADK AgentTool, with the
     AgentTool's name, input schema, description and nested run, whose answer
     ends with the solution of each version the modeler created during the call
-    (S21): render_created_solution of what make_change recorded, appended here
+    (S21): render_created_solution of what make_code_change recorded, appended here
     rather than retyped by the modeler, whose output tokens are the slow part.
     Without a created version, the modeler's answer as it is."""
 
@@ -121,15 +125,15 @@ def create_change_model_tool(
 
 
 def _instruction_with_source(
-    versions: ChatVersions,
+    versions: ChatVersions, prompt: str
 ) -> Callable[[ReadonlyContext], str]:
-    """The modeler's instruction provider: MODELER_PROMPT with the model's
-    source, read once, on the first request of the agent (built for each run)."""
+    """The modeler's instruction provider: `prompt` with the model's source,
+    read once, on the first request of the agent (built for each run)."""
     source: list[str] = []
 
     def instruction(context: ReadonlyContext) -> str:
         if not source:
             source.append(model_source(versions.model_dir, versions.base_version))
-        return MODELER_PROMPT + source[0]
+        return prompt + source[0]
 
     return instruction

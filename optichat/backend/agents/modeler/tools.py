@@ -1,5 +1,6 @@
-"""The modeler's tools: the component reads it shares with root, and
-make_change, the only tool that changes the model (S14)."""
+"""The modeler's tools: the component reads it shares with root, try_code,
+which runs code on a scratch copy of a version, and make_code_change, the only
+tool that changes the model (S14), with code, one version per request."""
 
 import asyncio
 import logging
@@ -7,32 +8,38 @@ from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal
 
 from google.adk.tools import ToolContext
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
-from optichat.backend.agents.root.render_queries import render_created_version
+from optichat.backend.agents.root.render_queries import (
+    no_effect_warning,
+    render_created_solution,
+    render_created_version,
+)
 from optichat.backend.agents.root.tools import (
     ChatVersions,
     ToolResult,
-    choice,
     component_tools,
     tool_error,
     version_structure,
 )
 from optichat.modeling import what_if
-from optichat.modeling.changes import InvalidChangeError, ModelChange
+from optichat.modeling.changes import CodeChange, InvalidChangeError
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 
 logger = logging.getLogger(__name__)
 
+MAX_TRIALS = 10
+"""Most try_code calls of one request, as the old generator's REPL turns."""
+
 
 @dataclass(frozen=True)
 class CreatedSolution:
-    """A version make_change created and saved: its name, its structure (with
-    its solution) and its parent's, as make_change read them."""
+    """A version make_code_change created and saved: its name, its structure
+    (with its solution) and its parent's, as make_code_change read them."""
 
     name: str
     structure: ModelStructure
@@ -43,15 +50,15 @@ class CreatedSolution:
 _created_versions: ContextVar[list[CreatedSolution] | None] = ContextVar(
     "created_versions", default=None
 )
-"""Where make_change records each version it creates, for the change_model call
-it runs in (S21); None outside one. A context variable, so each change_model
-call, and the modeler run inside it (ADK copies the context into the tasks and
-threads it runs tools in), has its own list."""
+"""Where make_code_change records the version it creates, for the change_model
+call it runs in (S21); None outside one. A context variable, so each
+change_model call, and the modeler run inside it (ADK copies the context into
+the tasks and threads it runs tools in), has its own list."""
 
 
 @contextmanager
 def recording_created_versions() -> Iterator[list[CreatedSolution]]:
-    """The versions make_change creates within the `with` block, in order."""
+    """The versions make_code_change creates within the `with` block, in order."""
     created: list[CreatedSolution] = []
     token = _created_versions.set(created)
     try:
@@ -61,248 +68,277 @@ def recording_created_versions() -> Iterator[list[CreatedSolution]]:
 
 
 MAX_FAILED_CHANGES = 3
-"""Most failed make_change calls of one modeler run (one change_model call);
-the calls after them are refused, so the modeler stops and reports why. A
-version that could not be created (its solve failed, took too long or its
-process died) ends the attempts at once: no other change can fix it."""
+"""Most failed make_code_change calls of one modeler run (one change_model
+call): its code raised, or built a model the solve rejects. Once they are
+spent, or after a version no call can fix (it took too long or its process
+died), every call is refused, so the modeler stops and reports why."""
+
+_REFUSED = (
+    "make_code_change accepts no more changes for this request: it failed "
+    f"{MAX_FAILED_CHANGES} times, or it could not create a version in a way no "
+    "other call can fix. Stop, make no other attempt, and answer why the change "
+    "could not be made, with the errors it gave."
+)
+"""The refusal once the failed calls are spent, or after a version no call can
+fix."""
 
 _RETRY = (
     "No version was created: correct what the error points to and call "
-    "make_change again.\n"
+    "make_code_change again.\n"
 )
-"""What follows an error the request's changes can fix: an unknown name, index
-or version, a value the change cannot take, a malformed change."""
+"""What follows an error the request's code can fix: its code failed, the model
+it built could not be solved, an unknown version, or an unexpected failure of
+the tool."""
 
 _STOP = (
-    "No version was created, and no other make_change call can fix this: do not "
-    "call make_change again; answer why no version was created, with this error.\n"
+    "No version was created, and no other make_code_change call can fix this: do "
+    "not call make_code_change again; answer why no version was created, with "
+    "this error.\n"
 )
-"""What follows an error no other change can fix: creating the version failed
-(its solve failed, took too long or its process died, or the tool failed)."""
+"""What follows an error no other code can fix: creating the version failed (it
+took too long or its process died)."""
 
-
-class VersionBinding(TypedDict):
-    """One quantifier of a linear constraint: "for each `name` in `set`"."""
-
-    name: str
-    set: str
-
-
-class VersionTerm(TypedDict):
-    """One term of a linear constraint, as an LLM writes it."""
-
-    coefficient: float
-    variable: str
-    index: NotRequired[list[str | dict[str, str]]]
-    sum_over: NotRequired[list[VersionBinding]]
-
-
-class VersionChange(TypedDict):
-    """One change to a model version, as an LLM writes it for make_change:
-    `kind` and the fields of that kind (optichat/modeling/changes.py)."""
-
-    kind: str
-    parameter: NotRequired[str]
-    variable: NotRequired[str]
-    constraint: NotRequired[str]
-    index: NotRequired[list[str]]
-    side: NotRequired[str]
-    value: NotRequired[float | None]
-    name: NotRequired[str]
-    for_each: NotRequired[list[VersionBinding]]
-    terms: NotRequired[list[VersionTerm]]
-    sense: NotRequired[str]
-    rhs: NotRequired[float]
-    penalty: NotRequired[float]
-    description: NotRequired[str]
-    code: NotRequired[str]
-
-
-_CHANGE_KINDS = (
-    "parameter",
-    "bound",
-    "fix",
-    "unfix",
-    "deactivate",
-    "linear_constraint",
-    "relax",
-    "code",
+_ONE_VERSION = (
+    "This request already created version {version}: it creates one version "
+    "per request, so no other version was created. Answer with the text that "
+    "created {version}."
 )
-_MODEL_CHANGE: TypeAdapter[ModelChange] = TypeAdapter(ModelChange)
+"""The refusal of a change after the request created its version (S1)."""
+
+_NO_MORE_TRIALS = (
+    f"No more trials for this request: it already ran {MAX_TRIALS}. Save the "
+    "change that works, or answer why the change could not be made."
+)
+"""The refusal of a trial beyond MAX_TRIALS."""
 
 
 def modeler_tools(
     versions: ChatVersions, solver: Solver
 ) -> list[Callable[..., Coroutine[Any, Any, ToolResult]]]:
     """The tools `list_components` and `get_component` over any of `versions`
-    (the same ones root reads with), and `make_change`, which creates a new
-    version of one of them solved with `solver`, the solver of the run's
-    message: each message brings its own, so it is never stored (S2).
+    (the same ones root reads with); `try_code`, which runs code on a scratch
+    copy of one of them without creating a version; and `make_code_change`,
+    which creates a new version of one of them with code, solved with `solver`,
+    the solver of the run's message: each message brings its own, so it is
+    never stored (S2).
 
-    `make_change` answers at most MAX_FAILED_CHANGES failed calls per modeler
-    run (one ADK invocation, i.e. one change_model call of root), and none after
-    a version that could not be created; it refuses any call after them without
-    changing anything.
+    Per modeler run (one ADK invocation, i.e. one change_model call of root),
+    `try_code` answers at most MAX_TRIALS calls, and `make_code_change` creates
+    at most one version (S1), answers at most MAX_FAILED_CHANGES failed calls
+    and none after a version no other call can fix (it took too long or its
+    process died); it refuses a call beyond them without changing anything.
     """
     failures: dict[str, int] = {}
+    created: dict[str, str] = {}
+    """The version each run created."""
+    locks: dict[str, asyncio.Lock] = {}
+    """One lock per run: calls the LLM makes in parallel in one turn are run
+    one after the other, so only one creates a version."""
+    trials: dict[str, int] = {}
 
-    async def make_change(
-        changes: list[VersionChange], tool_context: ToolContext, version: str = ""
+    async def try_code(
+        code: str, tool_context: ToolContext, version: str = "", solve: bool = True
     ) -> ToolResult:
-        """Changes a version of the model, solves it again and saves the result
-        as a new version (v1, v2, ...), created from that version (its parent);
-        returns what happened as Markdown text. The parent never changes. Use it
-        for what-if requests ("what if the demand rises to 120?") and why-not
-        requests (fix the variable at the value asked about). Solving may take
-        a while. Give every change of one request in one call: each call that
-        succeeds creates one version.
+        """Runs Python code on a scratch copy of a version of the model, as
+        make_code_change runs it, then solves the result (unless solve is
+        false) and returns what happened as Markdown text: what the code
+        printed, its error (line and message) if it failed, how solving ended,
+        the objective and its change from the version's, the solution values
+        that changed from the version's or are nonzero ("(was ...)" after a
+        changed one), and a warning when the new variable instances all end at
+        0 with the version's objective. Nothing is saved: no version is created
+        and the version never changes. Every trial starts again from the
+        version, so give the whole code each time.
 
-        The text gives the new version's name and its parent, the changes as
-        applied (entries named as the read tools name them, e.g. `x[wheat]`),
-        warnings about changes that applied without the effect they ask for
-        (e.g. a lower bound the variable's domain keeps at 0), how solving
-        ended, the new objective value and its change from the parent's
-        objective (absolute and relative); when the new version is infeasible
-        the text says so. With relaxed constraints, the text also lists how far
-        each relaxed limit gives way and the objective without the penalty
-        they cost. A change that cannot apply (an unknown or immutable
-        parameter, a wrong index, a bound the variable's type cannot take, two
-        changes to the same entry, every instance of a constraint deactivated
-        one by one) comes back as an error to correct and try
-        again; a version that could not be created (its solve failed or took too
-        long) comes back as an error to report, not to retry. Either way no
-        version is created. After 3 failed calls for one request, or one version
-        that could not be created, it refuses any other call.
+        Use it to inspect the model (print a constraint's expression, a set's
+        members, a parameter's data, which constraints are indexed by a set)
+        and to test a change before saving it: check with prints that the
+        solution does what the request asks. At most 10 trials per request.
 
         Args:
-            changes: The changes, applied in order, each an object with "kind"
-                and the fields of that kind:
-                "parameter": set one entry of a parameter: "parameter" (its
-                exact name), "index" (one label per index set, e.g.
-                ["wheat", "calorie"]; omit for a scalar parameter), "value"
-                (its new value, a number).
-                "bound": set or remove one bound of one variable instance:
-                "variable" (its exact name), "index" (one label per index set;
-                omit for a scalar variable), "side" ("lower" or "upper"),
-                "value" (the new bound, or null to remove it).
-                "fix": fix one variable instance at a value, so solving cannot
-                change it: "variable", "index", "value".
-                "unfix": free a fixed variable instance: "variable", "index".
-                "deactivate": remove a constraint from the model: "constraint"
-                (its exact name) and, to remove only one instance, "index" (one
-                label per index set);
-                omit "index" to remove every instance.
-                "linear_constraint": add a new linear constraint over existing
-                variables: "name" (new, letters, digits, underscores),
-                "for_each" (optional, quantifiers, each {"name": "t", "set":
-                "W"}, one instance per combination of their members), "terms"
-                (each {"coefficient", "variable", "index", "sum_over"}: in
-                "index" a label, or {"ref": "t"} for a quantifier's member;
-                "sum_over" optional, quantifiers the term is summed over),
-                "sense" ("<=", ">=" or "=="), "rhs" (a number). E.g. "for each
-                week t: start[A, t] <= start[B, t]" is for_each [{"name": "t",
-                "set": "W"}], terms [{"coefficient": 1, "variable": "start",
-                "index": ["A", {"ref": "t"}]}, {"coefficient": -1, "variable":
-                "start", "index": ["B", {"ref": "t"}]}], sense "<=", rhs 0.
-                "relax": let a constraint give way at a penalty, so solving
-                finds the cheapest way its limit gives way (e.g. the minimum
-                change that makes an infeasible model feasible): "constraint"
-                (its exact name), "index" (one label per index set, to relax
-                one instance; omit it to relax every instance),
-                "penalty" (optional, default 1000: what the objective pays per
-                unit the limit gives way, above 0; give it larger than what
-                giving way gains, or the solver gives way even where it need
-                not).
-                "code": only when no other kind expresses the change (a new
-                set, parameter or variable, a nonlinear formula, a rewritten
-                rule, a new objective): "description" (one line, what it
-                changes, in the request's words: the only part ever shown),
-                "code" (Python for the model's language, at most 20000
-                characters; never shown to the user). It runs with `model`,
-                the model of the version, and must leave in `model` the model
-                to solve. A code change must be the only change of its call;
-                an error it raises comes back as a version that could not be
-                created. A new option in Pyomo (a new member of a set, e.g. a
-                new plant): add its index to the set and to every set of pairs
-                built from it (model.P.add('new'); model.PR.add(('new',
-                'r1'))), set its parameter data
-                (model.unit_cost['new', 'r1'] = 9.5), add its instances of the
-                constraints indexed by that set (model.cap['new', 'r1'] =
-                model.make['new', 'r1'] <= model.limit['new', 'r1']), then
-                rebuild every constraint and the objective that sums over that
-                set, since one built before keeps only the old members:
-                set_value a single constraint (model.balance.set_value(
-                model.need == sum(model.make[k] for k in model.PR))), or
-                deactivate the old one and add a new one over the new members
-                (model.total.deactivate(); model.total_all =
-                pyo.Constraint(expr=...)). Build new components beside the old
-                ones: never delete a variable or other component that a
-                constraint or the objective still uses.
-                No "*" in an index: each change names one entry; give one
-                change per entry, at most one per entry and side.
+            code: Python for the model's language, at most 20000 characters.
+                It runs with `model`, the model of the version, and must leave
+                in `model` the model to solve; in Pyomo `pyo` is
+                pyomo.environ, and its names (Constraint, Var, ...) are there
+                bare too. It must not read or write files.
+            version: The model version to try it on (e.g. "v1"). Omit it when
+                the chat has only one version.
+            solve: False to only run the code (e.g. to print parts of the
+                model), without solving.
+        """
+        run = tool_context.invocation_id
+        if trials.get(run, 0) >= MAX_TRIALS:
+            return tool_error(_NO_MORE_TRIALS)
+        trials[run] = trials.get(run, 0) + 1
+        return await _try_code(versions, solver, code, version, solve)
+
+    async def make_code_change(
+        code: str, description: str, tool_context: ToolContext, version: str = ""
+    ) -> ToolResult:
+        """Saves a code change as the request's new version: runs `code` on
+        the version's model as try_code does, solves it again and saves the
+        result as a new version (v1, v2, ...), created from that version (its
+        parent); returns what happened as Markdown text. The parent never
+        changes. It creates one version per request: once it created one, it
+        refuses another call. Give it code a trial showed to do what the
+        request asks. Solving may take a while.
+
+        The text gives the new version's name and its parent, the change's
+        description, how solving ended, the new objective value and its change
+        from the parent's objective (absolute and relative), and a warning
+        when the new variable instances all end at 0 with the parent's
+        objective; when the new version is infeasible the text says so. An
+        error its code raises, or a model it builds that cannot be solved (e.g.
+        a nonlinear term in a linear model), comes back as an error to correct
+        and try again, at most 3 failed calls per request; a version that could
+        not be created otherwise (its solve took too long or its process died)
+        comes back as an error to report, not to retry. Either way no version
+        is created.
+
+        Args:
+            code: Python for the model's language, at most 20000 characters,
+                as try_code takes it; never shown to the user.
+            description: One line, what it changes, in the request's words:
+                the only part ever shown.
             version: The model version to change, as the request gives it
                 (e.g. "v1"). Omit it when the chat has only one version.
         """
         run = tool_context.invocation_id
-        if failures.get(run, 0) >= MAX_FAILED_CHANGES:
-            return tool_error(
-                "make_change accepts no more changes for this request: it failed "
-                f"{MAX_FAILED_CHANGES} times, or it could not create a version in a "
-                "way no other call can fix. Stop, make no other attempt, and answer "
-                "why the change could not be made, with the errors it gave."
+        async with locks.setdefault(run, asyncio.Lock()):
+            if run in created:
+                return tool_error(_ONE_VERSION.format(version=created[run]))
+            if failures.get(run, 0) >= MAX_FAILED_CHANGES:
+                return tool_error(_REFUSED)
+            result, outcome, name = await _make_code_change(
+                versions, solver, code, description, version
             )
-        result, outcome = await _make_change(versions, solver, changes, version)
-        if outcome == "retry":
-            failures[run] = failures.get(run, 0) + 1
-            return {"result": result["result"] + _RETRY}
-        if outcome == "stop":
-            failures[run] = MAX_FAILED_CHANGES
-            return {"result": result["result"] + _STOP}
-        return result
+            if outcome == "retry":
+                failures[run] = failures.get(run, 0) + 1
+                return {"result": result["result"] + _RETRY}
+            if outcome == "stop":
+                failures[run] = MAX_FAILED_CHANGES
+                return {"result": result["result"] + _STOP}
+            if name is not None:
+                created[run] = name
+            return result
 
-    return [*component_tools(versions), make_change]
+    return [*component_tools(versions), try_code, make_code_change]
+
+
+async def _try_code(
+    versions: ChatVersions, solver: Solver, code: object, version: object, solve: bool
+) -> ToolResult:
+    """What try_code answers."""
+    if not isinstance(code, str) or not code.strip():
+        return tool_error("code must be Python text.")
+    structure = await asyncio.to_thread(version_structure, versions, version)
+    if isinstance(structure, dict):
+        return structure
+    parent = await asyncio.to_thread(structure.get)
+    if isinstance(parent, str):
+        return tool_error(parent)
+    try:
+        tried = await asyncio.to_thread(
+            what_if.try_code,
+            versions.model_objects_dir,
+            structure.version,
+            code,
+            solver,
+            solve=bool(solve),
+        )
+    except (InvalidChangeError, what_if.VersionError) as e:
+        return tool_error(f"{e}\nNo version was created.")
+    except Exception:
+        logger.exception("The tool try_code failed")
+        return tool_error("The tool try_code failed unexpectedly; try again.")
+    return {"result": _render_trial(tried, structure.version, parent)}
+
+
+def _render_trial(
+    tried: what_if.TriedCode, version: str, parent: ModelStructure
+) -> str:
+    """A trial's result as Markdown, for the modeler."""
+    lines = [f"# Trial on `{version}` (nothing saved, no version created)", ""]
+    if tried.output:
+        lines += ["Printed:", "```text", tried.output.rstrip("\n"), "```", ""]
+    else:
+        lines += ["It printed nothing.", ""]
+    if tried.error is not None:
+        lines += [f"Error: {tried.error}", ""]
+        return "\n".join(lines)
+    if tried.structure is None:
+        lines.append("Not solved (solve was false).")
+        return "\n".join(lines)
+    solution, before = tried.structure.solution, parent.solution
+    objective = (
+        f"Solving ended: {solution.status}; objective {solution.objective_value}"
+    )
+    if solution.objective_value is not None and before.objective_value is not None:
+        delta = solution.objective_value - before.objective_value
+        objective += f" (was {before.objective_value}, change {delta:+g})"
+    lines += [objective, ""]
+    if warning := no_effect_warning(tried.structure, parent):
+        lines += [f"Warning: {warning}", ""]
+    lines.append(render_created_solution("trial", tried.structure, version, parent))
+    return "\n".join(lines)
 
 
 _Outcome = Literal["created", "retry", "stop"]
-"""How a make_change call ended: it created a version, or failed with an error
-the changes can fix ("retry") or one no other call can fix ("stop")."""
+"""How a make_code_change call ended: it created a version, or failed with an
+error other code can fix ("retry") or one no other call can fix ("stop")."""
 
 
-async def _make_change(
-    versions: ChatVersions, solver: Solver, changes: object, version: object
-) -> tuple[ToolResult, _Outcome]:
-    """What make_change answers, and how the call ended."""
-    parsed = _version_changes(changes)
-    if isinstance(parsed, dict):
-        return parsed, "retry"
+async def _make_code_change(
+    versions: ChatVersions,
+    solver: Solver,
+    code: object,
+    description: object,
+    version: object,
+) -> tuple[ToolResult, _Outcome, str | None]:
+    """What make_code_change answers, how the call ended, and the name of the
+    version it created (None when it created none)."""
+    try:
+        change = CodeChange(description=description, code=code)  # type: ignore[arg-type]
+    except ValidationError:
+        return (
+            tool_error("code and description must be text."),
+            "retry",
+            None,
+        )
     try:
         structure = await asyncio.to_thread(version_structure, versions, version)
         if isinstance(structure, dict):
-            return structure, "retry"
+            return structure, "retry", None
         parent = await asyncio.to_thread(structure.get)
         if isinstance(parent, str):  # its structure could not be read
-            return tool_error(parent), "stop"
+            return tool_error(parent), "stop", None
         try:
             created = await asyncio.to_thread(
                 what_if.create_version,
                 versions.model_objects_dir,
                 structure.version,
-                parsed,
+                [change],
                 solver,
             )
         except InvalidChangeError as e:
-            return tool_error(str(e)), "retry"
+            return tool_error(str(e)), "retry", None
         except FileNotFoundError:  # its structure vanished meanwhile
             return (
                 tool_error(f"The chat has no model version {structure.version!r}."),
                 "retry",
+                None,
             )
         except what_if.VersionError as e:
-            return tool_error(str(e)), "stop"
+            # Failing code is fixable by other code; a timeout or a dead
+            # process is not
+            return tool_error(str(e)), "retry" if e.raised_in_child else "stop", None
+        warnings = tuple(created.warnings)
+        if no_effect := no_effect_warning(created.structure, parent):
+            warnings += (no_effect,)  # S28
         result = render_created_version(
             created.info,
             parent.solution.objective_value,
-            created.warnings,
+            warnings,
             created.relaxation,
         )
         recorder = _created_versions.get()
@@ -312,66 +348,16 @@ async def _make_change(
                     created.info.name, created.structure, structure.version, parent
                 )
             )
-        return {"result": result}, "created"
+        return {"result": result}, "created", created.info.name
     except Exception:
-        logger.exception("The tool make_change failed")
+        # Unexpected, so possibly due to one way of writing the code: another
+        # way may work, within the request's failed attempts
+        logger.exception("The tool make_code_change failed")
         return (
             tool_error(
-                "The tool make_change failed unexpectedly while creating the version."
+                "The tool make_code_change failed unexpectedly while creating the "
+                "version; the code written another way may work."
             ),
-            "stop",
+            "retry",
+            None,
         )
-
-
-def _version_changes(changes: object) -> list[ModelChange] | ToolResult:
-    """The changes an LLM wrote for make_change, as typed changes, or the
-    error to answer for the first one that is not well formed. Whether they
-    apply to the model is create_version's check."""
-    if not isinstance(changes, list | tuple) or not changes:
-        return tool_error(
-            "changes must be a list of changes, each an object with kind and the "
-            f"fields of its kind, not {changes!r}."
-        )
-    parsed: list[ModelChange] = []
-    for number, change in enumerate(changes, start=1):
-        where = f"Change {number}"
-        if not isinstance(change, dict):
-            return tool_error(
-                f"{where} must be an object with kind and the fields of its kind, "
-                f"not {change!r}."
-            )
-        kind = change.get("kind")
-        kind_name = choice(kind) if isinstance(kind, str) else None
-        if kind_name not in _CHANGE_KINDS:
-            return tool_error(
-                f"{where}: kind must be one of "
-                f"{', '.join(f'{k!r}' for k in _CHANGE_KINDS)}, not {kind!r}."
-            )
-        fields = _with_index_list({**change, "kind": kind_name})
-        terms = fields.get("terms")
-        if isinstance(terms, list):
-            fields["terms"] = [
-                _with_index_list(term) if isinstance(term, dict) else term
-                for term in terms
-            ]
-        try:
-            parsed.append(_MODEL_CHANGE.validate_python(fields))
-        except ValidationError as e:
-            problems = "; ".join(
-                f"{'.'.join(map(str, error['loc'][1:])) or 'change'}: {error['msg']}"
-                for error in e.errors()
-            )
-            return tool_error(f"{where} ({kind_name}): {problems}.")
-    return parsed
-
-
-def _with_index_list(fields: dict) -> dict:
-    """`fields` with its "index" as a list: a label or ref alone becomes a list
-    of it, and a null index is left out."""
-    fields = dict(fields)
-    index = fields.get("index")
-    if index is None:
-        fields.pop("index", None)
-    elif isinstance(index, str | int | float | dict) and not isinstance(index, bool):
-        fields["index"] = [index]
-    return fields

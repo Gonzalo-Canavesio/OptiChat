@@ -201,7 +201,7 @@ def render_created_version(
     warnings: Sequence[str],
     relaxation: Relaxation | None = None,
 ) -> str:
-    """The version make_change created, as Markdown: its name, its parent
+    """The version make_code_change created, as Markdown: its name, its parent
     and the changes as applied, the warnings about them, how solving ended and
     its objective against the parent's objective `parent_objective`; for an
     infeasible version, where to read why. With a `relaxation` (the version
@@ -269,7 +269,7 @@ def render_created_solution(
     parent_name: str,
     parent: ModelStructure | None,
 ) -> str:
-    """The solution of the version `name` make_change created, `structure`, as
+    """The solution of the version `name` make_code_change created, `structure`, as
     Markdown, for root (S21): every variable instance whose value changed from
     its parent `parent_name` (`parent`, None if it could not be read), those
     that became 0 included, and every other nonzero one, in one list with each
@@ -388,6 +388,52 @@ def render_created_solution(
             f'with get_component and version "{name}".',
         ]
     return "\n".join(lines) + "\n"
+
+
+def no_effect_warning(structure: ModelStructure, parent: ModelStructure) -> str | None:
+    """The warning for a version a code change created, `structure`, whose
+    change had no effect on the solution (S28): both it and its `parent` have a
+    solution, it has variable instances its parent does not have (a new
+    variable, or a new index of one), every one of them is 0 (or has no value)
+    within VALUE_TOLERANCE, and its objective equals the parent's as
+    compare_versions compares values (VALUE_TOLERANCE relative to their size, at
+    least 1). None otherwise."""
+    if not (
+        has_solution(structure.solution.status) and has_solution(parent.solution.status)
+    ):
+        return None
+    objective = structure.solution.objective_value
+    before = parent.solution.objective_value
+    if objective is None or before is None:
+        return None
+    if abs(objective - before) > VALUE_TOLERANCE * max(
+        1.0, abs(objective), abs(before)
+    ):
+        return None
+    known = {
+        (variable.name, entry.index)
+        for variable in parent.variables
+        for entry in variable.values
+    }
+    names: list[str] = []
+    for variable in structure.variables:
+        for entry in variable.values:
+            if (variable.name, entry.index) in known:
+                continue
+            if entry.value is not None and abs(entry.value) > VALUE_TOLERANCE:
+                return None
+            if variable.name not in names:
+                names.append(variable.name)
+    if not names:
+        return None
+    return (
+        "The code change had no effect on the solution: its new variable "
+        f"instances (of {', '.join(map(_code, names))}) are all 0 and the "
+        "objective equals the parent's. Check that each new variable appears in "
+        "the constraints and the objective it should, in the units of the "
+        "existing data, and that a limit it should raise was changed in place, "
+        "not duplicated."
+    )
 
 
 def _relaxation(relaxation: Relaxation) -> list[str]:
