@@ -26,7 +26,6 @@ from optichat.backend.chats import (
     ChatSummary,
     FileNameError,
 )
-from optichat.backend.config.repl import discard_chat_repl
 from optichat.backend.hardening import protect_server_process
 from optichat.backend.initialization import ModelLoadError, initialize_chat
 from optichat.backend.runs import (
@@ -222,7 +221,6 @@ async def create_chat(
         )
     except Exception:
         await store.discard_chat(chat_id)
-        discard_chat_repl(chat_id)
         raise
 
     return await _chat_detail(store, chat_id)

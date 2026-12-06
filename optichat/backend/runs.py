@@ -22,14 +22,13 @@ from optichat.modeling.solvers import Solver
 
 logger = logging.getLogger(__name__)
 
-# Runs of the same chat are serialized: they read and write the same session and
-# REPL. Runs of different chats may overlap: the root agent's tools read the chat's
-# structure through explicit parameters, model files load in a child process
-# (modeling/loading.py), and REPL runs capture their prints per run (config/repl.py).
-# The process-wide state left is append-only or thread-safe: GAMSPy's
-# Model._autogen_symbols is iterated over a copy (modeling/gamspy/language.py), Pyomo's
-# TempfileManager is per thread. A chat's lock exists only while one of its runs
-# holds or awaits it.
+# Runs of the same chat are serialized: they read and write the same session. Runs
+# of different chats may overlap: the root agent's tools read the chat's structure
+# through explicit parameters, and model files load in a child process
+# (modeling/loading.py). The process-wide state left is append-only or thread-safe:
+# GAMSPy's Model._autogen_symbols is iterated over a copy
+# (modeling/gamspy/language.py), Pyomo's TempfileManager is per thread. A chat's
+# lock exists only while one of its runs holds or awaits it.
 _chat_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
 

@@ -98,7 +98,7 @@ _MODE_NUMBERS: dict[ChangeMode, tuple[str, ...]] = {
 Distribution = Literal["uniform", "normal"]
 """How a scenario draws an entry's new value in its range: uniformly, or from a
 normal centered in the range with a standard deviation of a sixth of it, clipped
-to the range (the legacy tool's two choices)."""
+to the range."""
 DISTRIBUTIONS: tuple[Distribution, ...] = get_args(Distribution)
 
 DEFAULT_SCENARIOS = 40
