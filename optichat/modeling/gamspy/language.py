@@ -11,7 +11,6 @@ from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.gamspy.changes import apply_changes as apply_model_changes
-from optichat.modeling.gamspy.changes import relaxation
 from optichat.modeling.gamspy.diagnosis import elastic_model, gurobi_iis
 from optichat.modeling.gamspy.solver import solve_gamspy_model
 from optichat.modeling.gamspy.structure import model_structure
@@ -19,7 +18,6 @@ from optichat.modeling.model_file import run_model_file
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 from optichat.modeling.termination import TerminationCondition
-from optichat.modeling.versions import save_relaxation
 
 _REPLAY_FILE = "gamspy.json"
 """The file, in a saved version's directory, with what `restore` replays:
@@ -88,8 +86,8 @@ class GAMSPy(ModelingLanguage[gp.Model]):
     ) -> gp.Model:
         """Apply `changes` (see gamspy/changes.py) and add them to the ones the
         model remembers, which `save` keeps for `restore` to replay; return the
-        model to use from then on (a new gp.Model after deactivating a whole
-        equation), which remembers them."""
+        model to use from then on (a new gp.Model when the code rebuilt it),
+        which remembers them."""
         applied = apply_model_changes(model, changes)
         setattr(applied, _CHANGES, (*getattr(model, _CHANGES, ()), *changes))
         return applied
@@ -99,8 +97,6 @@ class GAMSPy(ModelingLanguage[gp.Model]):
         its name and every change applied to it since, which is all `restore`
         replays. The model file and the data files it reads from its directory
         are not copied: a chat keeps its uploaded files for its whole life.
-        With relaxed equations, also what they did in its last solve
-        (versions.save_relaxation).
 
         Raise ValueError if the model was not found in a model file (find_model).
         """
@@ -119,9 +115,6 @@ class GAMSPy(ModelingLanguage[gp.Model]):
             ),
         }
         (directory / _REPLAY_FILE).write_text(json.dumps(replay), encoding="utf-8")
-        relaxed = relaxation(model)
-        if relaxed is not None:
-            save_relaxation(directory, relaxed)
 
     def restore(self, directory: Path) -> gp.Model:
         """The model `save` wrote into `directory`, not solved: its model file run
@@ -132,7 +125,10 @@ class GAMSPy(ModelingLanguage[gp.Model]):
 
         Raise FileNotFoundError if the model file no longer exists and ValueError
         if gamspy.json is not valid (e.g. a version saved before T5, as a
-        serialized container) or the file no longer defines that model.
+        serialized container, or one whose replayed changes, its own or an
+        ancestor's, include a typed change saved before T10 of
+        odd/tasks/modeler-repl-variants.md) or the file no longer defines that
+        model.
         """
         directory = Path(directory).resolve()
         replay_file = directory / _REPLAY_FILE

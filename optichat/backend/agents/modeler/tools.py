@@ -332,14 +332,11 @@ async def _make_code_change(
             # Failing code is fixable by other code; a timeout or a dead
             # process is not
             return tool_error(str(e)), "retry" if e.raised_in_child else "stop", None
-        warnings = tuple(created.warnings)
+        warnings: tuple[str, ...] = ()
         if no_effect := no_effect_warning(created.structure, parent):
-            warnings += (no_effect,)  # S28
+            warnings = (no_effect,)  # S28
         result = render_created_version(
-            created.info,
-            parent.solution.objective_value,
-            warnings,
-            created.relaxation,
+            created.info, parent.solution.objective_value, warnings
         )
         recorder = _created_versions.get()
         if recorder is not None:

@@ -8,7 +8,7 @@ from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.registry import get_language
 from optichat.modeling.solving import SolvedModel
 from optichat.modeling.structure import ModelStructure
-from optichat.modeling.versions import RELAXATION_FILE, Relaxation, VersionInfo
+from optichat.modeling.versions import VersionInfo
 
 _LANGUAGE_FILE = "language.json"
 """The file, in a saved version's directory, that names the model's language."""
@@ -120,23 +120,6 @@ def load_diagnosis(directory: Path, version: str) -> Diagnosis | None:
         return Diagnosis.model_validate_json(diagnosis_file.read_text(encoding="utf-8"))
     except ValueError as e:
         raise ValueError(f"Invalid {diagnosis_file}: {e}") from e
-
-
-def load_relaxation(directory: Path, version: str) -> Relaxation | None:
-    """The relaxation the language's `save` wrote for <directory>/<version>
-    (versions.save_relaxation), None if it has none (no relaxed constraint).
-
-    Raise ValueError if its relaxation.json is not a valid Relaxation.
-    """
-    relaxation_file = _version_dir(directory, version) / RELAXATION_FILE
-    if not relaxation_file.is_file():
-        return None
-    try:
-        return Relaxation.model_validate_json(
-            relaxation_file.read_text(encoding="utf-8")
-        )
-    except ValueError as e:
-        raise ValueError(f"Invalid {relaxation_file}: {e}") from e
 
 
 def save_version_info(directory: Path, info: VersionInfo) -> None:

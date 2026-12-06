@@ -100,7 +100,8 @@ relaxation: add a nonnegative slack variable to that constraint (rebuild it with
 the slack, so the limit can give way by the slack) and add penalty * slack to \
 the objective, added when minimizing and subtracted when maximizing. Use a \
 penalty of 1000 per unit unless the request gives a cost per unit. Print the \
-slack values in the trial to report how far each limit gives way.
+slack values in the trial to check how far each limit gives way: the \
+assistant gets them with the new version's solution.
 - A new option the model does not have (a new supplier, product, deal or \
 activity) is a new variable. Never overwrite or reuse an existing entry (e.g. \
 another option's data) to stand for it.

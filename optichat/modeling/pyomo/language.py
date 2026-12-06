@@ -9,13 +9,11 @@ from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.pyomo import diagnosis, duals
 from optichat.modeling.pyomo.changes import apply_changes as apply_model_changes
-from optichat.modeling.pyomo.changes import record_termination, relaxation
 from optichat.modeling.pyomo.solver import make_solver, to_termination_condition
 from optichat.modeling.pyomo.structure import model_structure
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 from optichat.modeling.termination import TerminationCondition, has_solution
-from optichat.modeling.versions import save_relaxation
 
 _MODEL_FILE = "model.pkl"
 """The file, in a saved version's directory, that holds the pickled model."""
@@ -35,7 +33,6 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
         )
         if reads_duals:
             duals.collect(model, solver, pyomo_solver, has_solution(condition))
-        record_termination(model, condition)
         return condition
 
     def structure(
@@ -49,14 +46,9 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
         return apply_model_changes(model, changes)
 
     def save(self, model: pyo.ConcreteModel, directory: Path) -> None:
-        """Pickle the model (cloudpickle) to <directory>/model.pkl, and write
-        what its relaxed constraints did (versions.save_relaxation) if it has
-        any."""
+        """Pickle the model (cloudpickle) to <directory>/model.pkl."""
         with open(Path(directory) / _MODEL_FILE, mode="wb") as file:
             cloudpickle.dump(model, file)
-        relaxed = relaxation(model)
-        if relaxed is not None:
-            save_relaxation(directory, relaxed)
 
     def restore(self, directory: Path) -> pyo.ConcreteModel:
         """The model `save` pickled, without the dual and reduced cost suffixes of

@@ -9,7 +9,7 @@ EPS = 1e-5
 
 _DISCRETE = {gp.Problem.MIP, gp.Problem.MINLP, gp.Problem.MIQCP}
 _SENSES = {"=e=": "==", "=l=": "<=", "=g=": ">="}
-# Symbols OptiChat adds to a model's container (robustness analysis, relaxation)
+# Symbols OptiChat adds to a model's container (robustness analysis, elastic model)
 HELPER_PREFIX = "optichat_"
 _WORD = re.compile(r"[A-Za-z_]\w*")
 

@@ -74,7 +74,7 @@ def model_structure(
     variables = [
         v
         for v in container.getVariables()
-        # OptiChat's own too, e.g. a relaxed equation's slacks
+        # OptiChat's own too (HELPER_PREFIX)
         if v.name not in autogen and not v.name.startswith(HELPER_PREFIX)
     ]
     parameters = [

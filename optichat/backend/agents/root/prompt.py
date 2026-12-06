@@ -188,8 +188,9 @@ objective). It chooses how to make the change; never say that such a change is \
 not available.
 - When the user asks what it takes to make an infeasible version feasible, or \
 how far a limit would have to give way, you may ask change_model to relax the \
-constraints involved: report how far each relaxed limit gives way and the \
-objective, exactly as it gives them.
+constraints involved: report how far each relaxed limit gives way (the value \
+of its slack variable in the new version's solution) and the objective, saying \
+that it includes the penalty paid for giving way.
 - Report the new version as for any other change, then compare it with its \
 parent with compare_versions when the user asks what changed.
 - Some changes are made by code that change_model writes: never show, quote or \

@@ -416,8 +416,8 @@ def relaxed_relation(relation: gp.Expression, lower: Any, upper: Any) -> Any:
     """The relation `relation` (lhs =e=/=l=/=g= rhs) with the slack `upper`
     subtracted from its left side (so it may exceed its upper limit by it) and
     the slack `lower` added (so it may fall short of its lower one); None
-    leaves that side as it is. The step both the elastic model and a
-    RelaxChange (gamspy/changes.py) relax one equation with."""
+    leaves that side as it is. The step the elastic model relaxes one equation
+    with."""
     # A cast, not a check: at runtime an operand can also be special-value
     # text (e.g. "inf"), which GAMSPy's arithmetic and relations accept
     # although their annotations allow only OperableType
@@ -435,12 +435,6 @@ def relaxed_relation(relation: gp.Expression, lower: Any, upper: Any) -> Any:
     if operator == "=g=":
         return body >= rhs
     raise ValueError(f"The relation {operator} cannot be relaxed.")
-
-
-def relaxed_sides(relation: gp.Expression) -> tuple[ViolationSide, ...]:
-    """The sides of `relation` that can be relaxed; () for one that cannot
-    (=n=, =x=, =c=, =b=)."""
-    return _RELAXED_SIDES.get(str(relation.operator), ())
 
 
 def sum_over_positions(positions: list[_Position], expression: Any) -> Any:

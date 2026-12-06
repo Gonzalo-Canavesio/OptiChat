@@ -45,9 +45,10 @@ from optichat.modeling.structure import (
 from optichat.modeling.termination import TerminationCondition, has_solution
 
 AUXILIARY_PREFIX = "_optichat_"
-"""The start of the names of the components OptiChat adds to a model (e.g. the
-slacks of a relaxed constraint, pyomo/changes.py): they are OptiChat's, not the
-model's, so the structure leaves them out."""
+"""The start of the names of the components that are OptiChat's, not the
+model's, so the structure leaves them out: the block `_optichat_relax` a
+relaxed constraint added before T10 of odd/tasks/modeler-repl-variants.md,
+which the pickles of that version and of the versions made from it keep."""
 
 
 def _own(name: str) -> bool:
@@ -413,7 +414,7 @@ def _used(
     expressions: Iterable[ExpressionBase | NumericValue | float],
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Sorted names of the mutable parameters, variables and named expressions in
-    `expressions`, but OptiChat's own (e.g. a relaxed constraint's slacks)."""
+    `expressions`, but OptiChat's own (AUXILIARY_PREFIX)."""
     parameters: set[str] = set()
     variables: set[str] = set()
     named: set[str] = set()

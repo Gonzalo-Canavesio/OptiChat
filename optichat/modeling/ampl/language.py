@@ -5,7 +5,6 @@ import amplpy
 
 from optichat.modeling.ampl import diagnosis, persistence
 from optichat.modeling.ampl.changes import apply_changes as apply_model_changes
-from optichat.modeling.ampl.changes import relaxation
 from optichat.modeling.ampl.solver import solve_ampl_model
 from optichat.modeling.ampl.structure import model_structure
 from optichat.modeling.base import ModelingLanguage
@@ -14,7 +13,6 @@ from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 from optichat.modeling.termination import TerminationCondition
-from optichat.modeling.versions import save_relaxation
 
 
 class AMPL(ModelingLanguage[amplpy.AMPL]):
@@ -39,12 +37,8 @@ class AMPL(ModelingLanguage[amplpy.AMPL]):
         return apply_model_changes(model, changes)
 
     def save(self, model: amplpy.AMPL, directory: Path) -> None:
-        """Save the model (persistence.save), and what its relaxed constraints
-        did (versions.save_relaxation) if it has any."""
+        """Save the model (persistence.save)."""
         persistence.save(model, directory)
-        relaxed = relaxation(model)
-        if relaxed is not None:
-            save_relaxation(directory, relaxed)
 
     def restore(self, directory: Path) -> amplpy.AMPL:
         return persistence.restore(directory)

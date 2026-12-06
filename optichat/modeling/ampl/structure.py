@@ -509,7 +509,7 @@ def _constraint(
     has_duals: bool,
 ) -> Constraint | None:
     """The constraint `name`; None if every instance it has is dropped (`drop`,
-    e.g. a DeactivateChange)."""
+    by the model or a code change)."""
     arity = entity.indexarity()
     values, has_instances = _constraint_values(model, name, arity, solved, has_duals)
     if has_instances and not values:

@@ -192,8 +192,8 @@ def relaxed_body(data: ConstraintData, lower: Any, upper: Any) -> Any:
     """The body of the constraint instance `data` with the slack `lower` added
     (so the body may fall short of its lower bound by it) and the slack
     `upper` subtracted (so it may exceed its upper bound by it); None leaves
-    that side as it is. The step both the elastic model and a RelaxChange
-    (pyomo/changes.py) relax one constraint instance with."""
+    that side as it is. The step the elastic model relaxes one constraint
+    instance with."""
     body = data.body
     if body is None:
         raise ValueError(f"The constraint '{data.name}' has no body.")

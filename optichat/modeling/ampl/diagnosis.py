@@ -143,8 +143,8 @@ def _relations(definition: str) -> list[tuple[int, int]]:
 def _relaxed(definition: str, lower: str, upper: str) -> str:
     """The relation `definition` with the slack `lower` raising its body and
     `upper` lowering it (see the module docstring); ValueError if it is not a
-    relation AMPL keeps as body and bounds. The step both the elastic model and
-    a RelaxChange (ampl/changes.py) relax one constraint with."""
+    relation AMPL keeps as body and bounds. The step the elastic model relaxes
+    one constraint with."""
     relations = _relations(definition)
     operators = [definition[start:end] for start, end in relations]
     if any(operator in ("!=", "<", ">") for operator in operators):
@@ -168,9 +168,7 @@ def _indexing(
     model: AMPL, indexing: str | None, dummy: str = _DUMMY
 ) -> tuple[str, list[str]]:
     """The indexing `{...}` text and its dummy indexes, with a dummy added to each
-    piece written without one (`{J}` becomes `{<dummy>1 in J}`). Shared with a
-    RelaxChange (ampl/changes.py), which relaxes one constraint with _relaxed
-    too."""
+    piece written without one (`{J}` becomes `{<dummy>1 in J}`)."""
     if indexing is None:
         return "", []
     domain, *condition = _split_top_level(indexing, ":")

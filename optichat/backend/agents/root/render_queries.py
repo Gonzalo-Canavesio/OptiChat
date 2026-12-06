@@ -5,20 +5,7 @@ from optichat.backend.agents.illustrator.render import (
     IMMUTABLE_NOTE,
     parameter_note,
 )
-from optichat.modeling.changes import (
-    Binding,
-    BoundChange,
-    CodeChange,
-    DeactivateChange,
-    FixChange,
-    LinearConstraintChange,
-    ModelChange,
-    ParameterChange,
-    Ref,
-    RelaxChange,
-    Term,
-    UnfixChange,
-)
+from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.queries import (
     ACTIVE_TOLERANCE,
@@ -62,7 +49,7 @@ from optichat.modeling.termination import (
     has_solution,
     is_infeasible,
 )
-from optichat.modeling.versions import Relaxation, VersionInfo
+from optichat.modeling.versions import VersionInfo
 
 NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a
@@ -199,14 +186,11 @@ def render_created_version(
     info: VersionInfo,
     parent_objective: float | None,
     warnings: Sequence[str],
-    relaxation: Relaxation | None = None,
 ) -> str:
     """The version make_code_change created, as Markdown: its name, its parent
     and the changes as applied, the warnings about them, how solving ended and
     its objective against the parent's objective `parent_objective`; for an
-    infeasible version, where to read why. With a `relaxation` (the version
-    has relaxed constraints), how far each relaxed limit gives way and the
-    objective without the penalty they cost."""
+    infeasible version, where to read why."""
     name = _code(info.name)
     parent = _code(info.parent or "")
     lines = [f"## New model version {name}", ""]
@@ -251,8 +235,6 @@ def render_created_version(
             f"{_number(parent_objective)}; change: {change})."
         )
     lines += [outcome, ""]
-    if relaxation is not None:
-        lines += _relaxation(relaxation)
     lines.append(f'Read it with the other tools by passing version "{info.name}".')
     return "\n".join(lines) + "\n"
 
@@ -434,42 +416,6 @@ def no_effect_warning(structure: ModelStructure, parent: ModelStructure) -> str 
         "existing data, and that a limit it should raise was changed in place, "
         "not duplicated."
     )
-
-
-def _relaxation(relaxation: Relaxation) -> list[str]:
-    """The lines about what a version's relaxed constraints did; none when it
-    has no solution."""
-    if relaxation.objective_without_penalty is None:
-        return []
-    if relaxation.limits:
-        lines = [
-            "How far each relaxed limit gives way (the objective pays the penalty "
-            "for it):"
-        ]
-        for limit in relaxation.limits:
-            instance = _code(_instance_name(limit.constraint, limit.index))
-            amount = _number(limit.amount)
-            lines.append(
-                f"- the limit of {instance} gives way by {amount}: it "
-                f"{_SIDES[limit.side]} {amount}"
-            )
-    else:
-        lines = [
-            "No relaxed limit gives way: the solution meets every relaxed "
-            "constraint as it is."
-        ]
-    with_penalty = (
-        ""
-        if relaxation.objective_value is None
-        else f" (with the penalty, as above: {_number(relaxation.objective_value)})"
-    )
-    lines += [
-        "",
-        "Objective value without the penalty: "
-        f"{_number(relaxation.objective_without_penalty)}{with_penalty}.",
-        "",
-    ]
-    return lines
 
 
 def _percent(relative: float) -> str:
@@ -678,74 +624,9 @@ def _binding_change(change: BindingChange) -> list[str]:
 
 
 def _change(change: ModelChange) -> str:
-    """One change that created a version, naming its entry as the read tools
-    do (e.g. `x[wheat]`). A code change by its description alone: the chat
+    """One change that created a version, by its description alone: the chat
     never shows its code (S11)."""
-    match change:
-        case ParameterChange():
-            entry = _code(_instance_name(change.parameter, change.index))
-            return f"{entry} set to {_number(change.value)}"
-        case BoundChange():
-            entry = _code(_instance_name(change.variable, change.index))
-            if change.value is None:
-                return f"{change.side} bound of {entry} removed"
-            return f"{change.side} bound of {entry} set to {_number(change.value)}"
-        case FixChange():
-            entry = _code(_instance_name(change.variable, change.index))
-            return f"{entry} fixed at {_number(change.value)}"
-        case UnfixChange():
-            return f"{_code(_instance_name(change.variable, change.index))} unfixed"
-        case DeactivateChange():
-            entry = _code(_instance_name(change.constraint, change.index or ()))
-            return f"{entry} deactivated"
-        case LinearConstraintChange():
-            return f"{_code(change.name)} added: {_code(_linear_formula(change))}"
-        case RelaxChange():
-            entry = _code(_instance_name(change.constraint, change.index or ()))
-            return (
-                f"{entry} relaxed, at a penalty of {_number(change.penalty)} per "
-                "unit its limit gives way"
-            )
-        case CodeChange():
-            return f"{change.description.strip()} (a change written as code)"
-    return f"{change.kind} change"
-
-
-def _linear_formula(change: LinearConstraintChange) -> str:
-    """The new constraint as a reader writes it, e.g. `for each t in W:
-    start[A, t] - start[B, t] <= 0.0`, a sum as `sum over a in P of land[a,
-    r1]` (in parentheses unless it is the whole left side)."""
-    alone = len(change.terms) == 1
-    left = ""
-    for number, term in enumerate(change.terms):
-        coefficient = term.coefficient
-        if number == 0:
-            sign = "-" if coefficient < 0 else ""
-        else:
-            sign = " - " if coefficient < 0 else " + "
-        left += sign + _linear_term(term, alone)
-    formula = f"{left} {change.sense} {_number(change.rhs)}"
-    if not change.for_each:
-        return formula
-    return f"for each {_bindings(change.for_each)}: {formula}"
-
-
-def _linear_term(term: Term, alone: bool) -> str:
-    """`term` without its sign: `x[a]`, `2.0 * x[a]`, or a sum."""
-    index = tuple(
-        label.ref if isinstance(label, Ref) else _label(label) for label in term.index
-    )
-    text = _instance_name(term.variable, index)
-    size = abs(term.coefficient)
-    if term.sum_over:
-        text = f"sum over {_bindings(term.sum_over)} of {text}"
-        if not alone or size != 1:
-            text = f"({text})"
-    return text if size == 1 else f"{_number(size)} * {text}"
-
-
-def _bindings(bindings: Sequence[Binding]) -> str:
-    return ", ".join(f"{b.name} in {b.set}" for b in bindings)
+    return f"{change.description.strip()} (a change written as code)"
 
 
 def _component_list(result: ComponentList) -> str:
