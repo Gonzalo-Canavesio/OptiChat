@@ -1,17 +1,15 @@
-import json
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO, Literal, Protocol, Self
 
 from google.adk.sessions import DatabaseSessionService, Session
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from optichat.backend.agents.illustrator.model_description import ModelDescription
 from optichat.backend.agents.root.prompt import is_initial_summary_request
 from optichat.backend.chat_state import ChatState
 from optichat.backend.initialization import InitializedModel
-from optichat.modeling.persistence import load_structure
 
 APP_NAME = "backend"
 USER_ID = "local"
@@ -114,7 +112,7 @@ class ChatStore:
         self, chat_id: str, model: InitializedModel, description: ModelDescription
     ) -> None:
         """Save the chat's initialized model, without its structure (saved with its
-        version, see load_initialized_model), and its description."""
+        version), and its description."""
         chat_dir = self._chat_dir(chat_id)
         chat_dir.mkdir(parents=True, exist_ok=True)
         (chat_dir / _CHAT_FILE).write_text(
@@ -123,37 +121,6 @@ class ChatStore:
         (chat_dir / _DESCRIPTION_FILE).write_text(
             description.model_dump_json(), encoding="utf-8"
         )
-
-    def load_initialized_model(
-        self, chat_id: str, base_version: str
-    ) -> InitializedModel:
-        """The chat's initialized model: its chat.json with the structure saved for
-        `base_version` in the chat's model_objects directory.
-
-        Raises FileNotFoundError if either file is missing and ValueError if either
-        is not valid.
-        """
-        chat_file = self._chat_dir(chat_id) / _CHAT_FILE
-        data = _read_json_object(chat_file)
-        structure = load_structure(self.model_objects_dir(chat_id), base_version)
-        try:
-            return InitializedModel.model_validate({**data, "structure": structure})
-        except ValidationError as e:
-            raise ValueError(f"Invalid {chat_file}: {e}") from e
-
-    def load_description(self, chat_id: str) -> ModelDescription:
-        """The chat's model description.
-
-        Raises FileNotFoundError if it was not saved and ValueError if it is not
-        valid.
-        """
-        description_file = self._chat_dir(chat_id) / _DESCRIPTION_FILE
-        try:
-            return ModelDescription.model_validate_json(
-                description_file.read_text(encoding="utf-8")
-            )
-        except ValueError as e:
-            raise ValueError(f"Invalid {description_file}: {e}") from e
 
     def save_model(
         self, chat_id: str, model_file: Upload, data_files: Sequence[Upload]
@@ -208,18 +175,6 @@ class ChatStore:
                 app_name=APP_NAME, user_id=USER_ID, session_id=chat_id
             )
         shutil.rmtree(self._chat_dir(chat_id), ignore_errors=True)
-
-
-def _read_json_object(path: Path) -> dict:
-    """The JSON object in the file; FileNotFoundError if it is missing, ValueError
-    if it is not a JSON object."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid {path}: {e}") from e
-    if not isinstance(data, dict):
-        raise ValueError(f"Invalid {path}: it is not a JSON object")
-    return data
 
 
 def _messages(session: Session) -> list[Message]:
