@@ -124,11 +124,7 @@ class GAMSPy(ModelingLanguage[gp.Model]):
         change's code runs again too). Nothing is written into `directory`.
 
         Raise FileNotFoundError if the model file no longer exists and ValueError
-        if gamspy.json is not valid (e.g. a version saved before T5, as a
-        serialized container, or one whose replayed changes, its own or an
-        ancestor's, include a typed change saved before T10 of
-        odd/tasks/modeler-repl-variants.md) or the file no longer defines that
-        model.
+        if gamspy.json is not valid or the file no longer defines that model.
         """
         directory = Path(directory).resolve()
         replay_file = directory / _REPLAY_FILE
@@ -136,12 +132,6 @@ class GAMSPy(ModelingLanguage[gp.Model]):
             replay = json.loads(replay_file.read_text(encoding="utf-8"))
         except ValueError as e:
             raise ValueError(f"Invalid {replay_file}: {type(e).__name__}: {e}") from e
-        if isinstance(replay, dict) and "autogen_symbols" in replay:
-            raise ValueError(
-                f"{replay_file} is from a GAMSPy version saved before versions "
-                "re-ran the model file, so it cannot be restored; load the model "
-                "file again."
-            )
         try:
             model_file = (directory / replay["model_file"]).resolve()
             model_name = replay["model_name"]

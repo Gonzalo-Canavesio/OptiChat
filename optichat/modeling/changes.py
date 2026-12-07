@@ -35,9 +35,7 @@ class CodeChange(_Change):
 
 
 ModelChange = CodeChange
-"""One change to a model: a version.json or gamspy.json change of another
-`kind` than "code" (a typed change saved before T10 of
-odd/tasks/modeler-repl-variants.md) fails to parse."""
+"""One change to a model."""
 
 
 MAX_CODE_CHARACTERS = 20_000

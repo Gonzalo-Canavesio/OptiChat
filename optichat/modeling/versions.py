@@ -22,6 +22,4 @@ class VersionInfo(BaseModel):
     """The value of its objective; None if solving found no solution."""
     changes: tuple[ModelChange, ...] = ()
     """The changes, applied in order to its parent, that created it; () for the base
-    version. A version.json written before changes were recorded has none; one
-    with a typed change (saved before T10 of odd/tasks/modeler-repl-variants.md)
-    is not valid."""
+    version."""
