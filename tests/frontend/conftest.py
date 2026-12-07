@@ -31,13 +31,6 @@ def backend(monkeypatch):
 
 
 @pytest.fixture
-def llm_files(tmp_path, monkeypatch):
-    """Saved credentials and profiles go to files in tmp_path, which start empty."""
-    monkeypatch.setattr(credentials, "CREDENTIALS_FILE", tmp_path / "credentials.yaml")
-    monkeypatch.setattr(profiles, "PROFILES_FILE", tmp_path / "profiles.yaml")
-
-
-@pytest.fixture
 def saved(llm_files):
     """Two saved connections and two saved profiles."""
     save_items(

@@ -7,7 +7,7 @@ ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "
 
 class LLMCredential(BaseModel):
     label: str | None = Field(
-        None, description="A user-friendly label for the credential."
+        default=None, description="A user-friendly label for the credential."
     )
     provider: str = Field(
         ..., description="The name of the LLM provider (e.g., OpenAI, Anthropic)."
