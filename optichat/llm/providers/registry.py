@@ -48,7 +48,7 @@ def fetch_provider_models(
     with httpx.Client(
         timeout=VERIFICATION_TIMEOUT_SECONDS,
         transport=transport,
-        event_hooks={"response": [_raise_for_status]},
+        event_hooks={"response": [httpx.Response.raise_for_status]},
     ) as http:
         try:
             models = llm_provider.list_models(http, api_key)
@@ -66,8 +66,3 @@ def fetch_provider_models(
                 f"{name} returned an unexpected answer."
             ) from e
     return sorted(models, key=lambda model: model.id)
-
-
-def _raise_for_status(response: httpx.Response) -> None:
-    # So every 4xx/5xx raises even when a provider doesn't check it.
-    response.raise_for_status()

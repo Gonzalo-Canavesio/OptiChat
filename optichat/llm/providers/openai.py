@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -13,6 +14,8 @@ from optichat.llm.providers.openai_style import (
     list_openai_style_models,
 )
 
+_LITELLM_PREFIX = "openai/"
+
 
 class OpenAI(Provider):
     name = "OpenAI"
@@ -21,16 +24,21 @@ class OpenAI(Provider):
     def list_models(
         self, http: httpx.Client, api_key: str | None
     ) -> list[ProviderModel]:
-        return list_openai_style_models(
+        models = list_openai_style_models(
             http,
             self.name,
             "https://api.openai.com/v1/models",
             api_key,
             bearer_auth_headers,
+            litellm_prefix=_LITELLM_PREFIX,
         )
+        return [
+            replace(model, id=model.id.removeprefix(_LITELLM_PREFIX))
+            for model in models
+        ]
 
     def accepts_pdf(self, model: str) -> bool:
-        return litellm_accepts_pdf(model)
+        return litellm_accepts_pdf(_LITELLM_PREFIX + model)
 
     def litellm_params(
         self, model: str, reasoning_effort: ReasoningEffort | None
@@ -40,13 +48,13 @@ class OpenAI(Provider):
         Chat Completions never returns OpenAI's reasoning, so OpenAI models go
         through LiteLLM's Responses API bridge, which returns a summary of it as
         reasoning_content (a thought for ADK). The summary is asked for when an
-        effort is set, or when the model reasons anyway with its default one; a
-        model that does not reason would reject it.
+        effort is set, even "none", or when the model reasons anyway with its
+        default one.
         """
         params: dict[str, Any] = {"model": f"openai/responses/{model}"}
         reasoning: dict[str, str] = {}
         if reasoning_effort is not None:
             reasoning["effort"] = reasoning_effort
-        if reasoning or litellm_supports_reasoning(f"openai/{model}"):
+        if reasoning or litellm_supports_reasoning(_LITELLM_PREFIX + model):
             params["reasoning_effort"] = reasoning | {"summary": "auto"}
         return params
