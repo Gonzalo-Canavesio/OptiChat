@@ -2,9 +2,10 @@ import streamlit as st
 
 from optichat.frontend.state import queue_success
 from optichat.llm.credentials import (
+    CredentialNotFoundError,
     add_llm_credential,
     remove_llm_credential,
-    update_llm_credential,
+    rename_llm_credential,
 )
 from optichat.llm.models import LLMCredential
 from optichat.llm.profiles import get_llm_profiles_using_credential
@@ -83,8 +84,11 @@ def _handle_form_submission_llm_credential(
     label: str,
 ) -> bool:
     if existing_credential:
-        credential = existing_credential.model_copy(update={"label": label})
-        update_llm_credential(existing_credential, credential)
+        try:
+            credential = rename_llm_credential(existing_credential, label)
+        except CredentialNotFoundError:
+            st.error(f"Connection **{existing_credential.label}** no longer exists.")
+            return False
         queue_success(
             f"Connection **{credential.label}** "
             f"(before **{existing_credential.label}**) updated successfully!"
@@ -159,6 +163,10 @@ def render_delete_confirmation_llm_credential(
 
     with col_confirm:
         if st.button("Delete", type="primary", width="stretch"):
-            remove_llm_credential(credential)
+            try:
+                remove_llm_credential(credential)
+            except CredentialNotFoundError:
+                st.error(f"Connection **{credential.label}** no longer exists.")
+                return
             queue_success(f"Connection **{credential.label}** deleted successfully!")
             st.rerun()

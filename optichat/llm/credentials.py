@@ -3,8 +3,10 @@ from typing import TypeGuard
 from optichat.llm.catalog import fetch_agent_models
 from optichat.llm.models import LLMCredential
 from optichat.llm.profiles import (
-    remove_credential_from_profiles,
-    update_credential_label_in_profiles,
+    clear_credential_in_profiles,
+    get_llm_profiles,
+    relabel_credential_in_profiles,
+    save_llm_profiles,
 )
 from optichat.llm.providers.base import ProviderVerificationError
 from optichat.llm.store import (
@@ -17,6 +19,10 @@ from optichat.llm.store import (
 
 class NoAgentModelsError(ProviderVerificationError):
     """Access works, but none of the models it gives can run the agents."""
+
+
+class CredentialNotFoundError(ValueError):
+    """No saved credential has the label of the credential to change."""
 
 
 def _has_label(label: str | None) -> TypeGuard[str]:
@@ -38,16 +44,18 @@ def _save_llm_credentials_to_file(credentials: list[LLMCredential]):
     save_items(CREDENTIALS_FILE, "credentials", [c.model_dump() for c in credentials])
 
 
-def _get_valid_label_for_credential(credential: LLMCredential) -> str:
+def _get_valid_label_for_credential(
+    credential: LLMCredential, own_label: str | None = None
+) -> str:
     """Return the credential's label, or its provider when it has none, made unique.
 
-    A label already used by a saved credential gets a numeric suffix, e.g.
-    "OpenAI (2)".
+    A label already used by another saved credential gets a numeric suffix, e.g.
+    "OpenAI (2)"; `own_label`, the label of the credential being renamed, is free.
     """
     credentials = _get_llm_credentials_from_file()
     existing_labels = {c.label for c in credentials if c.label is not None}
     base_label = (credential.label or "").strip() or credential.provider
-    return generate_valid_label(base_label, existing_labels)
+    return generate_valid_label(base_label, existing_labels, own_label)
 
 
 def get_llm_credentials() -> list[LLMCredential]:
@@ -81,45 +89,63 @@ def add_llm_credential(credential: LLMCredential):
     _save_llm_credentials_to_file(credentials)
 
 
-def update_llm_credential(
-    existing_credential: LLMCredential, updated_credential: LLMCredential
-):
-    """Replace `existing_credential` with `updated_credential` in the credentials file.
+def _find_saved(
+    credentials: list[LLMCredential], credential: LLMCredential
+) -> tuple[int, str]:
+    """Return where the credential labeled like `credential` is in `credentials`,
+    and that label.
 
-    A new label is made unique, and the profiles that used the old label are
-    updated to the new one.
+    Raises ValueError when `credential` has no label, and CredentialNotFoundError
+    when no credential in `credentials` has its label.
     """
-    if not existing_credential.label:
+    label = credential.label
+    if not _has_label(label):
         raise ValueError("Existing credential must have a label.")
-
-    updated_credential.label = (updated_credential.label or "").strip()
-    if (
-        not updated_credential.label
-        or existing_credential.label != updated_credential.label
-    ):
-        updated_credential.label = _get_valid_label_for_credential(updated_credential)
-
-    credentials = _get_llm_credentials_from_file()
-    for i, credential in enumerate(credentials):
-        if credential.label == existing_credential.label:
-            credentials[i] = updated_credential
-            break
-
-    _save_llm_credentials_to_file(credentials)
-
-    update_credential_label_in_profiles(
-        existing_credential.label, updated_credential.label
+    for index, saved in enumerate(credentials):
+        if saved.label == label:
+            return index, label
+    raise CredentialNotFoundError(
+        f"No saved credential is labeled '{credential.label}'."
     )
 
 
-def remove_llm_credential(credential: LLMCredential):
-    """Delete `credential` and clear it and its model from the profiles using it."""
-    if not credential.label:
-        raise ValueError("Existing credential must have a label.")
-
+def rename_llm_credential(
+    credential: LLMCredential, new_label: str | None
+) -> LLMCredential:
+    """Give the saved credential labeled like `credential` the label `new_label`,
+    and point the profiles using it to the new label.
+    """
     credentials = _get_llm_credentials_from_file()
-    credentials = [c for c in credentials if c != credential]
+    index, old_label = _find_saved(credentials, credential)
+    profiles = get_llm_profiles()
 
+    renamed = credentials[index].model_copy(update={"label": new_label})
+    renamed.label = _get_valid_label_for_credential(renamed, own_label=old_label)
+    updated = list(credentials)
+    updated[index] = renamed
+    profiles_changed = relabel_credential_in_profiles(
+        profiles, old_label, renamed.label
+    )
+
+    _save_llm_credentials_to_file(updated)
+    if profiles_changed:
+        try:
+            save_llm_profiles(profiles)
+        except BaseException:
+            _save_llm_credentials_to_file(credentials)
+            raise
+    return renamed
+
+
+def remove_llm_credential(credential: LLMCredential):
+    """Delete the saved credential labeled like `credential` and clear it and its
+    model from the profiles using it.
+    """
+    credentials = _get_llm_credentials_from_file()
+    index, label = _find_saved(credentials, credential)
+    profiles = get_llm_profiles()
+
+    if clear_credential_in_profiles(profiles, label):
+        save_llm_profiles(profiles)
+    del credentials[index]
     _save_llm_credentials_to_file(credentials)
-
-    remove_credential_from_profiles(credential.label)

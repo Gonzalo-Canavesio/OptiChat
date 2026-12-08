@@ -299,6 +299,19 @@ def test_renaming_a_connection_to_a_label_in_use_shows_the_label_it_was_saved_wi
     assert runs == RERAN
 
 
+def test_renaming_a_connection_that_no_longer_exists_says_so():
+    app = _run_form(CREDENTIAL)
+
+    text_input(app, LABEL).input("Work")
+    app, runs = click_counting_runs(app, "Save")
+
+    assert not app.exception
+    assert [e.value for e in app.error] == ["Connection **Mine** no longer exists."]
+    assert get_llm_credentials() == []
+    assert successes(app) == []
+    assert runs == 1
+
+
 def _run_delete(credential: LLMCredential) -> AppTest:
     return run_app(_delete_app, credential=credential)
 
@@ -345,3 +358,13 @@ def test_confirming_the_deletion_deletes_the_connection(saved):
     assert get_llm_credentials() == [LOCAL]
     assert successes(app) == ["Connection **Mine** deleted successfully!"]
     assert runs == RERAN
+
+
+def test_deleting_a_connection_that_no_longer_exists_says_so():
+    app, runs = click_counting_runs(_run_delete(CREDENTIAL), "Delete")
+
+    assert not app.exception
+    assert [e.value for e in app.error] == ["Connection **Mine** no longer exists."]
+    assert get_llm_credentials() == []
+    assert successes(app) == []
+    assert runs == 1

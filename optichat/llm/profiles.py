@@ -17,27 +17,54 @@ def _save_configured_llm_profiles_to_file(profiles: list[ProfileConfig]):
     save_items(PROFILES_FILE, "profiles", [p.model_dump() for p in profiles])
 
 
-def update_credential_label_in_profiles(old_label: str, new_label: str):
-    profiles = _get_llm_profiles_from_file()
+def save_llm_profiles(profiles: list[ProfileConfig]):
+    """Replace the saved profiles with `profiles`."""
+    _save_configured_llm_profiles_to_file(profiles)
+
+
+def relabel_credential_in_profiles(
+    profiles: list[ProfileConfig], old_label: str, new_label: str
+) -> bool:
+    """Point the agents in `profiles` that use `old_label` to `new_label`, in
+    memory only. Return whether any agent changed.
+    """
+    changed = False
     for profile in profiles:
         for field in _AGENT_FIELDS:
             agent = getattr(profile, field)
             if agent.credential_label == old_label:
                 agent.credential_label = new_label
+                changed = True
+    return changed
 
-    _save_configured_llm_profiles_to_file(profiles)
 
-
-def remove_credential_from_profiles(credential_label: str):
-    profiles = _get_llm_profiles_from_file()
+def clear_credential_in_profiles(
+    profiles: list[ProfileConfig], credential_label: str
+) -> bool:
+    """Clear the credential and model of the agents in `profiles` that use
+    `credential_label`, in memory only. Return whether any agent changed.
+    """
+    changed = False
     for profile in profiles:
         for field in _AGENT_FIELDS:
             agent = getattr(profile, field)
             if agent.credential_label == credential_label:
                 agent.credential_label = ""
                 agent.llm_model = ""
+                changed = True
+    return changed
 
-    _save_configured_llm_profiles_to_file(profiles)
+
+def update_credential_label_in_profiles(old_label: str, new_label: str):
+    profiles = _get_llm_profiles_from_file()
+    if relabel_credential_in_profiles(profiles, old_label, new_label):
+        _save_configured_llm_profiles_to_file(profiles)
+
+
+def remove_credential_from_profiles(credential_label: str):
+    profiles = _get_llm_profiles_from_file()
+    if clear_credential_in_profiles(profiles, credential_label):
+        _save_configured_llm_profiles_to_file(profiles)
 
 
 def get_llm_profiles() -> list[ProfileConfig]:
