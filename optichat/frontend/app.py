@@ -17,8 +17,23 @@ from optichat.llm.credentials import get_llm_credentials
 from optichat.llm.profiles import get_llm_profiles
 
 
+def _settings_files_are_readable() -> bool:
+    try:
+        get_llm_credentials()
+        get_llm_profiles()
+    except ValueError as e:
+        st.error(
+            f"Couldn't load your saved settings: {e}. "
+            "Fix that file or move it elsewhere, then reload the page."
+        )
+        return False
+    return True
+
+
 def run_interface() -> None:
     configure_page()
+    if not _settings_files_are_readable():
+        return
     show_feedback("page")
 
     if state.current_view == "settings":

@@ -130,3 +130,70 @@ def test_page_feedback_is_shown_once(configured):
 
     app = app.run()
     assert not app.success
+
+
+@pytest.mark.parametrize(
+    ("module", "file_attr", "key"),
+    [
+        (credentials, "CREDENTIALS_FILE", "credentials"),
+        (profiles, "PROFILES_FILE", "profiles"),
+    ],
+    ids=["credentials", "profiles"],
+)
+@pytest.mark.parametrize("view", ["chat", "settings"])
+def test_a_damaged_settings_file_is_reported_and_left_unchanged(
+    configured, module, file_attr, key, view
+):
+    path: Path = getattr(module, file_attr)
+    damaged = f"{key}: not a list\n"
+    path.write_text(damaged, encoding="utf-8")
+
+    app = _run(view)
+
+    assert not app.exception
+    assert [e.value for e in app.error] == [
+        f"Couldn't load your saved settings: {path}: '{key}' must be a list. "
+        "Fix that file or move it elsewhere, then reload the page."
+    ]
+    assert dialogs(app) == []
+    assert not app.sidebar.children
+    assert path.read_text(encoding="utf-8") == damaged
+
+
+def test_an_invalid_saved_connection_is_reported_with_its_file(configured):
+    path: Path = credentials.CREDENTIALS_FILE
+    damaged = "credentials:\n- label: Mine\n  api_key: sk-1\n"
+    path.write_text(damaged, encoding="utf-8")
+
+    app = _run()
+
+    assert not app.exception
+    assert [e.value for e in app.error] == [
+        f"Couldn't load your saved settings: {path}: item 1 under 'credentials' "
+        "is invalid: provider: Field required. "
+        "Fix that file or move it elsewhere, then reload the page."
+    ]
+    assert path.read_text(encoding="utf-8") == damaged
+
+
+@pytest.mark.parametrize("label", ["null", "''", "'  '"], ids=["null", "empty", "blank"])
+def test_a_saved_connection_without_label_is_reported_with_its_file(
+    configured, label
+):
+    path: Path = credentials.CREDENTIALS_FILE
+    damaged = (
+        "credentials:\n"
+        "- label: Mine\n  provider: OpenAI\n  api_key: sk-1\n"
+        f"- label: {label}\n  provider: OpenAI\n  api_key: sk-2\n"
+    )
+    path.write_text(damaged, encoding="utf-8")
+
+    app = _run()
+
+    assert not app.exception
+    assert [e.value for e in app.error] == [
+        f"Couldn't load your saved settings: {path}: item 2 under 'credentials' "
+        "has no label. "
+        "Fix that file or move it elsewhere, then reload the page."
+    ]
+    assert path.read_text(encoding="utf-8") == damaged

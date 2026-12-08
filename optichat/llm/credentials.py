@@ -1,3 +1,5 @@
+from typing import TypeGuard
+
 from optichat.llm.catalog import fetch_agent_models
 from optichat.llm.models import LLMCredential
 from optichat.llm.profiles import (
@@ -8,7 +10,7 @@ from optichat.llm.providers.base import ProviderVerificationError
 from optichat.llm.store import (
     CREDENTIALS_FILE,
     generate_valid_label,
-    load_items,
+    load_models,
     save_items,
 )
 
@@ -17,8 +19,19 @@ class NoAgentModelsError(ProviderVerificationError):
     """Access works, but none of the models it gives can run the agents."""
 
 
+def _has_label(label: str | None) -> TypeGuard[str]:
+    """Return whether `label` is a usable label: not None, empty or only spaces."""
+    return bool((label or "").strip())
+
+
 def _get_llm_credentials_from_file() -> list[LLMCredential]:
-    return [LLMCredential(**c) for c in load_items(CREDENTIALS_FILE, "credentials")]
+    credentials = load_models(CREDENTIALS_FILE, "credentials", LLMCredential)
+    for number, credential in enumerate(credentials, start=1):
+        if not _has_label(credential.label):
+            raise ValueError(
+                f"{CREDENTIALS_FILE}: item {number} under 'credentials' has no label"
+            )
+    return credentials
 
 
 def _save_llm_credentials_to_file(credentials: list[LLMCredential]):

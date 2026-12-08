@@ -2,7 +2,7 @@ from optichat.llm.models import LLMCredential, ProfileConfig
 from optichat.llm.store import (
     PROFILES_FILE,
     generate_valid_label,
-    load_items,
+    load_models,
     save_items,
 )
 
@@ -10,7 +10,7 @@ _AGENT_FIELDS = ("root_agent", "modeler_agent", "illustrator_agent")
 
 
 def _get_llm_profiles_from_file() -> list[ProfileConfig]:
-    return [ProfileConfig(**p) for p in load_items(PROFILES_FILE, "profiles")]
+    return load_models(PROFILES_FILE, "profiles", ProfileConfig)
 
 
 def _save_configured_llm_profiles_to_file(profiles: list[ProfileConfig]):
@@ -44,14 +44,15 @@ def get_llm_profiles() -> list[ProfileConfig]:
     return _get_llm_profiles_from_file()
 
 
-def get_llm_profile_by_label(label: str | None) -> ProfileConfig | None:
+def get_llm_profile_by_label(label: str) -> ProfileConfig | None:
     return next((p for p in _get_llm_profiles_from_file() if p.label == label), None)
 
 
-def _get_valid_label_for_profile(profile: ProfileConfig) -> str:
-    profiles = _get_llm_profiles_from_file()
-    existing_labels = {p.label for p in profiles if p.label is not None}
-    return generate_valid_label(profile.label, existing_labels)
+def _get_valid_label_for_profile(
+    profile: ProfileConfig, own_label: str | None = None
+) -> str:
+    existing_labels = {p.label for p in _get_llm_profiles_from_file()}
+    return generate_valid_label(profile.label, existing_labels, own_label)
 
 
 def add_llm_profile(profile: ProfileConfig):
@@ -64,9 +65,9 @@ def add_llm_profile(profile: ProfileConfig):
 
 
 def update_llm_profile(existing_profile: ProfileConfig, updated_profile: ProfileConfig):
-    updated_profile.label = updated_profile.label.strip()
-    if existing_profile.label != updated_profile.label:
-        updated_profile.label = _get_valid_label_for_profile(updated_profile)
+    updated_profile.label = _get_valid_label_for_profile(
+        updated_profile, own_label=existing_profile.label
+    )
 
     profiles = _get_llm_profiles_from_file()
     for i, profile in enumerate(profiles):
@@ -79,7 +80,7 @@ def update_llm_profile(existing_profile: ProfileConfig, updated_profile: Profile
 
 def remove_llm_profile(profile: ProfileConfig):
     profiles = _get_llm_profiles_from_file()
-    profiles = [p for p in profiles if p != profile]
+    profiles = [p for p in profiles if p.label != profile.label]
 
     _save_configured_llm_profiles_to_file(profiles)
 
