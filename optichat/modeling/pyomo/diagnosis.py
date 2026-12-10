@@ -20,7 +20,7 @@ from optichat.modeling.diagnosis import (
     ViolationKey,
     ViolationSide,
 )
-from optichat.modeling.pyomo.solver import make_solver, to_termination_condition
+from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
 from optichat.modeling.pyomo.structure import _index
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import Index
@@ -172,9 +172,7 @@ class PyomoElasticModel:
         results = make_solver(self._solver, time_limit=time_limit).solve(
             self._model, tee=False
         )
-        condition = to_termination_condition(
-            results.solver.termination_condition, self._solver
-        )
+        condition = results_termination_condition(results, self._solver)
         if not has_solution(condition):
             return ElasticSolution(condition, objective=None, slacks={})
         objective = pyo.value(self._objective, exception=False)

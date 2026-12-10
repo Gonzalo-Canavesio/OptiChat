@@ -1,4 +1,4 @@
-from pyomo.opt import SolverFactory
+from pyomo.opt import SolverFactory, SolverResults
 from pyomo.opt import TerminationCondition as PyomoCondition
 
 from optichat.modeling.solvers import Solver
@@ -61,12 +61,26 @@ _TERMINATION_CONDITIONS: dict[PyomoCondition, TerminationCondition] = {
     PyomoCondition.noSolution: "unknown",
 }
 
+# The limits and interrupts after which a solution the solver returns is the best
+# feasible one it found by then (an incumbent): with the LP and MIP solvers above,
+# a solution is returned at a limit only when it is feasible. The other stops
+# mapped to "limitReached" leave a point not known to be feasible.
+_LIMITS_KEEPING_A_FEASIBLE_SOLUTION = {
+    PyomoCondition.maxTimeLimit,
+    PyomoCondition.maxIterations,
+    PyomoCondition.maxEvaluations,
+    PyomoCondition.userInterrupt,
+    PyomoCondition.resourceInterrupt,
+}
 
-def to_termination_condition(
-    condition: PyomoCondition, solver: Solver
+
+def results_termination_condition(
+    results: SolverResults, solver: Solver
 ) -> TerminationCondition:
-    """OptiChat's name for how Pyomo says `solver` ended; RuntimeError, with a
+    """OptiChat's name for how Pyomo's `results` say `solver` ended (a limit with
+    a returned solution is "limitReachedFeasible"); RuntimeError, with a
     user-facing message, if the solver failed."""
+    condition = results.solver.termination_condition
     if condition == PyomoCondition.licensingProblems:
         raise RuntimeError(
             f"The solver '{solver.display_name}' is not licensed for this Pyomo "
@@ -74,6 +88,8 @@ def to_termination_condition(
         )
     if condition not in _TERMINATION_CONDITIONS:
         raise RuntimeError(f"The solver '{solver.display_name}' failed ({condition}).")
+    if condition in _LIMITS_KEEPING_A_FEASIBLE_SOLUTION and len(results.solution) > 0:
+        return "limitReachedFeasible"
     return _TERMINATION_CONDITIONS[condition]
 
 

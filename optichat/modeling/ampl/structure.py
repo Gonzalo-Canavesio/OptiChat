@@ -19,8 +19,9 @@ What it reads from AMPL, and why:
   it), the same values as solving with `option presolve 0`. The problem type is
   the one of the problem sent to the solver (`_snivars`, `_snnlcons`...), so an
   integer variable presolve fixes does not make a MIP.
-- Duals and reduced costs only for an LP with a solution, as Pyomo and GAMSPy:
-  after a MIP solve AMPL reports 0 duals and meaningless reduced costs.
+- Duals and reduced costs only for an LP with a solution, as Pyomo and GAMSPy,
+  and not when a limit cut the solve short: after a MIP solve AMPL reports 0
+  duals and meaningless reduced costs.
 - Without a solution (infeasible, also when AMPL's presolve finds it so before
   any solver runs, or unbounded) values, bodies, duals and the objective value
   are None. AMPL generates the instances itself, so constraint sizes stay known.
@@ -53,7 +54,11 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    stopped_by_limit,
+)
 
 _KEYWORDS = ("subject to", "minimize", "maximize", "param", "set", "var")
 _IDENTIFIER = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
@@ -71,7 +76,10 @@ def model_structure(
     solved = has_solution(termination_condition)
     objective = _objective(model, solved)
     problem_type = _problem_type(model)
-    has_duals = solved and problem_type == "LP"
+    # a solve cut short by a limit has no duals, even with a solution
+    has_duals = (
+        solved and problem_type == "LP" and not stopped_by_limit(termination_condition)
+    )
     set_entities = _own(model.get_sets())
     parameter_entities = _own(model.get_parameters())
     variable_entities = _own(model.get_variables())

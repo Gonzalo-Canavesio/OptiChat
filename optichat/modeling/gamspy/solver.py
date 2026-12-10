@@ -86,7 +86,12 @@ def to_termination_condition(
         return "infeasible"
     if status in _UNBOUNDED:
         return "unbounded"
-    if solve_status in _INTERRUPTS or status == gp.ModelStatus.NonIntegerIntermed:
+    if status == gp.ModelStatus.NonIntegerIntermed:
+        return "limitReached"
+    if solve_status in _INTERRUPTS:
+        # Integer or Feasible: the best solution found before the interrupt
+        if status in FEASIBLE_STATUSES:
+            return "limitReachedFeasible"
         return "limitReached"
     if status in FEASIBLE_STATUSES:
         return "feasible"

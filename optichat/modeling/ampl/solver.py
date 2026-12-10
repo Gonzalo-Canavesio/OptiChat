@@ -89,6 +89,8 @@ def to_termination_condition(solve_result_num: int) -> TerminationCondition:
         return "infeasible"
     if 300 <= solve_result_num < 400:
         return "unbounded"
+    if 400 <= solve_result_num < 450:
+        return "limitReachedFeasible"
     if 450 <= solve_result_num < 470:
         return "infeasibleOrUnbounded"
     if 400 <= solve_result_num < FAILURE:

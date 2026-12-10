@@ -68,13 +68,20 @@ class Diagnosis(_Frozen):
     with the amounts it needs; otherwise (the time ran out first) the solution of
     the first, unreduced elastic solve."""
     minimum_total_violation: float | None
-    """The least total violation that makes the model feasible (the objective of
-    the first elastic solve); None if it is unknown."""
+    """The total violation of the first elastic solve (its objective): the least
+    that makes the model feasible only when `first_solve_status` is "optimal"
+    (or None); otherwise the least the solver found. None if it is unknown."""
     iis: tuple[IisMember, ...] | None
     """An irreducible infeasible subsystem; None when not computed (a solver other
     than Gurobi, or the IIS failed or ran out of time). Never a reason for
     "failed"."""
     message: str = ""
+    first_solve_status: TerminationCondition | None = None
+    """How the first elastic solve, whose objective is `minimum_total_violation`,
+    ended: "optimal" proves it is the minimum; "limitReachedFeasible" means the
+    time limit cut the solver short; "feasible" that it finished without proving
+    it. None when there is no total violation, or for a diagnosis saved before
+    this was recorded (then taken as the minimum, as it was shown)."""
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -197,6 +204,7 @@ def _diagnose_elastic(elastic: ElasticModel, deadline: float) -> Diagnosis:
         reduced=violations is not None,
         minimum_total_violation=phase1.objective,
         iis=None,
+        first_solve_status=phase1.termination_condition,
     )
 
 

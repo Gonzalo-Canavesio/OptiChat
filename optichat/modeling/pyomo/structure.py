@@ -42,7 +42,11 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    stopped_by_limit,
+)
 
 
 def model_structure(
@@ -56,7 +60,12 @@ def model_structure(
     problem_type = _problem_type(model, objective)
     # The names of duals.DUAL and duals.REDUCED_COST, which imports this module
     dual_suffix = model.component("dual")
-    has_duals = solved and problem_type == "LP" and isinstance(dual_suffix, pyo.Suffix)
+    has_duals = (
+        solved
+        and problem_type == "LP"
+        and not stopped_by_limit(termination_condition)  # cut short: no duals
+        and isinstance(dual_suffix, pyo.Suffix)
+    )
     rc_suffix = model.component("rc")
     duals = dual_suffix if has_duals else None
     reduced_costs = (

@@ -9,11 +9,15 @@ from optichat.modeling.changes import ModelChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.pyomo import diagnosis, duals
 from optichat.modeling.pyomo.changes import apply_changes as apply_model_changes
-from optichat.modeling.pyomo.solver import make_solver, to_termination_condition
+from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
 from optichat.modeling.pyomo.structure import model_structure
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    stopped_by_limit,
+)
 
 _MODEL_FILE = "model.pkl"
 """The file, in a saved version's directory, that holds the pickled model."""
@@ -28,11 +32,11 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
         reads_duals = duals.prepare(model, solver)
         pyomo_solver = make_solver(solver, time_limit=time_limit)
         results = pyomo_solver.solve(model, tee=False)
-        condition = to_termination_condition(
-            results.solver.termination_condition, solver
-        )
+        condition = results_termination_condition(results, solver)
         if reads_duals:
-            duals.collect(model, solver, pyomo_solver, has_solution(condition))
+            # a solve cut short has no duals, even with a solution
+            has_duals = has_solution(condition) and not stopped_by_limit(condition)
+            duals.collect(model, solver, pyomo_solver, has_duals)
         return condition
 
     def structure(

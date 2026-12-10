@@ -8,7 +8,8 @@ and maximize; CBC and CPLEX were not (they were not installed) and must be
 checked the same way where they are.
 
 Every solver of the catalog is read here, so an LP with a solution always has
-its duals (`ModelStructure.has_duals`). The one exception: a model whose own
+its duals (`ModelStructure.has_duals`), unless the solve was cut short by a
+limit, which leaves none. The one exception: a model whose own
 component, not a Suffix, is named `dual` or `rc`, which the suffixes cannot
 take; its duals and reduced costs stay None.
 """

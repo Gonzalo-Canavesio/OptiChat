@@ -476,8 +476,9 @@ def model_tools(
         - The violations: the constraint instances to violate, which bound
           (lower or upper) and by how much, for the model to become feasible;
           whether it is a reduced set (only these are needed) or the time ran out
-          before reducing it. Also the least total violation over all
-          constraints.
+          before reducing it. Also the total violation over all constraints:
+          the least possible, or, when the solver could not prove it (it ran
+          out of time, or finished without proof), the least it found.
         - An irreducible infeasible subsystem (IIS) when one was computed (only
           with the Gurobi solver): constraints and variable bounds that cannot
           all hold together.

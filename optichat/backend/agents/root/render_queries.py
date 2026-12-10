@@ -48,6 +48,7 @@ from optichat.modeling.termination import (
     TerminationCondition,
     has_solution,
     is_infeasible,
+    stopped_by_limit,
 )
 from optichat.modeling.versions import VersionInfo
 
@@ -64,6 +65,10 @@ NO_DUALS: dict[NoDualsReason, str] = {
         "The model is not an LP: duals and reduced costs are not available for it."
     ),
     "no_solution": ("The model has no solution, so it has no duals or reduced costs."),
+    "stopped_by_limit": (
+        "The solver was stopped by a limit before finishing, so its solution is "
+        "the best found by then and has no duals or reduced costs."
+    ),
 }
 """Why a result shows no duals or reduced costs, for each reason."""
 
@@ -1347,11 +1352,8 @@ def render_diagnosis(
     if diagnosis.minimum_total_violation is not None:
         lines += [
             "",
-            "Minimum total violation (the smallest possible sum of the amounts by "
-            "which constraints must be violated for the model to become feasible, "
-            "over all constraints; a reduced set minimizes how many constraints "
-            "are violated instead, so its amounts can add up to more): "
-            f"{_number(diagnosis.minimum_total_violation)}",
+            _total_violation(diagnosis.first_solve_status)
+            + _number(diagnosis.minimum_total_violation),
         ]
     if diagnosis.iis is None:
         lines += ["", _NO_IIS]
@@ -1367,6 +1369,35 @@ def render_diagnosis(
             *_diagnosis_page(diagnosis.iis, offset, _iis_member, "members"),
         ]
     return "\n".join(lines) + "\n"
+
+
+def _total_violation(first_solve_status: TerminationCondition | None) -> str:
+    """How the total violation of a diagnosis whose first elastic solve ended
+    with `first_solve_status` is introduced: the minimum only when proven (or
+    for a diagnosis saved before the status was recorded)."""
+    if first_solve_status in (None, "optimal"):
+        return (
+            "Minimum total violation (the smallest possible sum of the amounts by "
+            "which constraints must be violated for the model to become feasible, "
+            "over all constraints; a reduced set minimizes how many constraints "
+            "are violated instead, so its amounts can add up to more): "
+        )
+    if stopped_by_limit(first_solve_status):
+        return (
+            "Total violation found before the time limit (the sum of the amounts "
+            "by which constraints must be violated for the model to become "
+            "feasible, over all constraints; the solver stopped at the diagnosis's "
+            "time limit before proving it is the smallest possible, so a smaller "
+            "one may exist; a reduced set minimizes how many constraints are violated "
+            "instead, so its amounts can add up to more): "
+        )
+    return (
+        "Total violation found (the sum of the amounts by which constraints must "
+        "be violated for the model to become feasible, over all constraints; the "
+        "solver finished without proving it is the smallest possible, so a "
+        "smaller one may exist; a reduced set minimizes how many constraints are "
+        "violated instead, so its amounts can add up to more): "
+    )
 
 
 _DIAGNOSIS_STATUS = {

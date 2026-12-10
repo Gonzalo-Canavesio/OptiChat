@@ -28,7 +28,11 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    stopped_by_limit,
+)
 
 MAX_ENTRIES = 50
 """Most entries (components, values, members) one query returns."""
@@ -50,9 +54,10 @@ ComponentKind = Literal[
 ]
 COMPONENT_KINDS: tuple[ComponentKind, ...] = get_args(ComponentKind)
 
-NoDualsReason = Literal["mip", "not_lp", "no_solution"]
+NoDualsReason = Literal["mip", "not_lp", "no_solution", "stopped_by_limit"]
 """Why a structure shows no duals or reduced costs: a MIP, where they do not
-apply; a model that is neither an LP nor a MIP; or a model without a solution."""
+apply; a model that is neither an LP nor a MIP; a model without a solution; or
+a solve cut short by a limit, whose solution has none."""
 
 ACTIVE_TOLERANCE = 1e-6
 """Largest slack, relative to the size of the bound (at least 1), at which a
@@ -314,7 +319,8 @@ class ConstraintValues(_Page):
     instances: tuple[ConstraintInstance, ...]
     summary: ConstraintSummary
     duals: bool
-    """Whether the instances show their duals: an LP with a solution."""
+    """Whether the instances show their duals: an LP with a solution the solver
+    finished with (not one it was stopped by a limit with)."""
     no_duals_reason: NoDualsReason | None
     """Why the instances show no duals; None when they show them."""
 
@@ -2025,6 +2031,8 @@ def no_duals_reason(structure: ModelStructure) -> NoDualsReason | None:
         return "not_lp"
     if not has_solution(structure.solution.status):
         return "no_solution"
+    if stopped_by_limit(structure.solution.status):
+        return "stopped_by_limit"
     return None
 
 

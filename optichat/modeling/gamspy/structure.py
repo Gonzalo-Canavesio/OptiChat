@@ -25,7 +25,11 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition, has_solution
+from optichat.modeling.termination import (
+    TerminationCondition,
+    has_solution,
+    stopped_by_limit,
+)
 
 if TYPE_CHECKING:
     from optichat.modeling.gamspy.rates import ModelRates
@@ -69,8 +73,11 @@ def model_structure(
     problem_type: Literal["LP", "MIP", "other"] = _PROBLEM_TYPES.get(
         model.problem, "other"
     )
-    # A MIP's marginals are NaN, or those of a final fixed LP for some solvers
-    has_duals = solved and problem_type == "LP"
+    # A MIP's marginals are NaN, or those of a final fixed LP for some solvers;
+    # a solve cut short by a limit has none, even with a solution
+    has_duals = (
+        solved and problem_type == "LP" and not stopped_by_limit(termination_condition)
+    )
     variables = [
         v
         for v in container.getVariables()
