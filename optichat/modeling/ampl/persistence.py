@@ -3,7 +3,7 @@ S5).
 
 An amplpy.AMPL object cannot be pickled, but AMPL can dump its whole state as
 AMPL statements: its `snapshot` command writes the model (the declarations in
-force, so the variables apply_changes redeclared and the parameters it added),
+force, so the variables apply_change redeclared and the parameters it added),
 the options (solver options included), the current problem and environment, the
 data (sets and parameters, `let` values included, and the variables' current
 values), the objective, the fixed variables, the dropped constraints and the

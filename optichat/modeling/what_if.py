@@ -1,8 +1,8 @@
 """Creating a model version from another one and a code change, the same for
 every modeling language (odd/tasks/what-if-versions.md, T4 and T5: S4, S5, S7).
 
-The parent version is restored with its language's `restore`, the changes are
-applied with its `apply_changes`, and the result is solved and saved with the same
+The parent version is restored with its language's `restore`, the change is
+applied with its `apply_change`, and the result is solved and saved with the same
 steps as a loaded model file (loading.save_solved_version). How a language gets a
 complete model back lives only in its `save`/`restore`: Pyomo restores its pickled
 model; GAMSPy runs its model file again and reapplies every change since the base
@@ -15,17 +15,11 @@ import os
 import shutil
 import tempfile
 import traceback
-from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from optichat.modeling.changes import (
-    CODE_FILE_NAME,
-    CodeChange,
-    ModelChange,
-    validate_changes,
-)
+from optichat.modeling.changes import CODE_FILE_NAME, CodeChange
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.loading import (
     LOAD_WAIT_SECONDS,
@@ -70,8 +64,8 @@ class CreatedVersion:
     """What create_version saved about the new version."""
 
     info: VersionInfo
-    """Its version.json: its name, parent, the changes that created it (as
-    validate_changes normalized them), status and objective."""
+    """Its version.json: its name, parent, the change that created it, status
+    and objective."""
     structure: ModelStructure
     """Its content, independent of its modeling language."""
     diagnosis: Diagnosis | None
@@ -81,31 +75,28 @@ class CreatedVersion:
 def create_version(
     directory: Path,
     parent: str,
-    changes: Sequence[ModelChange],
+    change: CodeChange,
     solver: Solver,
 ) -> CreatedVersion:
-    """Create a new version in <directory> from the version `parent` and `changes`,
-    applied in order, solved with `solver`, and return what is known about it.
+    """Create a new version in <directory> from the version `parent` and
+    `change`, solved with `solver`, and return what is known about it.
 
-    The changes are validated against the parent's structure before anything is
-    written. The new version gets the next free name (new_version), and is
-    restored, changed, solved and saved in a child process (the model may run user
-    code) within VERSION_WAIT_SECONDS; its version.json is written last, so it is
+    The new version gets the next free name (new_version), and is restored,
+    changed, solved and saved in a child process (the model may run user code)
+    within VERSION_WAIT_SECONDS; its version.json is written last, so it is
     listed only once complete.
 
-    Raise FileNotFoundError if `parent` has no saved structure and
-    InvalidChangeError if a change cannot apply, writing nothing in both cases;
-    raise VersionError if creating it fails after it was named (e.g. the code
-    raised), removing its directory.
+    Raise FileNotFoundError if `parent` has no saved structure, writing
+    nothing; raise VersionError if creating it fails after it was named (e.g.
+    the code raised), removing its directory.
     """
     directory = Path(directory).resolve()
-    structure = load_structure(directory, parent)
-    changes = validate_changes(structure, changes)
+    load_structure(directory, parent)  # raises before anything is written
     name = new_version(directory)
     try:
         saved = run_in_child(
             _create_version_in_process,
-            (directory, parent, name, changes, solver),
+            (directory, parent, name, change, solver),
             process_name=f"optichat-version-{name}",
             wait_seconds=VERSION_WAIT_SECONDS,
             describe=partial(_describe_error, parent=parent),
@@ -129,23 +120,23 @@ def _create_version_in_process(
     directory: Path,
     parent: str,
     name: str,
-    changes: tuple[ModelChange, ...],
+    change: CodeChange,
     solver: Solver,
 ) -> SavedVersion:
-    """What create_version does in its child: restore `parent`, apply `changes`,
+    """What create_version does in its child: restore `parent`, apply `change`,
     solve and save it as the version `name`. Restoring may run user code, so only
     the child calls it.
 
     It works from the new version's directory, so whatever a code change's code
     writes with a relative path stays in the version it creates (a language
     whose restore runs its model file comes back to it before applying
-    changes)."""
+    `change`)."""
     os.chdir(directory / name)
     model = restore_model(directory, parent)
-    model = language_of(model).apply_changes(model, changes)
+    model = language_of(model).apply_change(model, change)
     solved = solve(model, solver)
     return save_solved_version(
-        solved, solver, directory, name, parent=parent, changes=changes
+        solved, solver, directory, name, parent=parent, change=change
     )
 
 
@@ -187,16 +178,15 @@ def try_code(
 
     It runs in a child process from a temporary directory, removed afterwards,
     so whatever the code writes is gone. Raise FileNotFoundError if `parent`
-    has no saved structure, InvalidChangeError if the code cannot be a code
-    change (e.g. too long), and VersionError if the child takes too long, dies,
-    or cannot restore the version; an error of the code itself, or of solving
-    what it built, comes back in the result with the prints before it.
+    has no saved structure, ValidationError if the code cannot be a CodeChange
+    (e.g. too long; changes.invalid_change_message says why), and VersionError
+    if the child takes too long, dies, or cannot restore the version; an error
+    of the code itself, or of solving what it built, comes back in the result
+    with the prints before it.
     """
     directory = Path(directory).resolve()
-    structure = load_structure(directory, parent)
-    (change,) = validate_changes(
-        structure, [CodeChange(description="trial", code=code)]
-    )
+    load_structure(directory, parent)
+    change = CodeChange(description="trial", code=code)
     scratch = Path(tempfile.mkdtemp(prefix="optichat-trial-"))
     try:
         return run_in_child(
@@ -218,7 +208,7 @@ def _try_code_in_process(
     directory: Path,
     parent: str,
     scratch: Path,
-    change: ModelChange,
+    change: CodeChange,
     solver: Solver,
     do_solve: bool,
 ) -> TriedCode:
@@ -231,7 +221,7 @@ def _try_code_in_process(
     error = None
     with contextlib.redirect_stdout(printed):
         try:
-            model = language_of(model).apply_changes(model, (change,))
+            model = language_of(model).apply_change(model, change)
             if do_solve:
                 structure = solve(model, solver).structure()
         except Exception as e:

@@ -128,7 +128,7 @@ def model_structure(
 
 
 def _own(entities: Iterable[tuple[str, Any]]) -> list[tuple[str, Any]]:
-    """The entities the model itself declares: not those apply_changes adds."""
+    """The entities the model itself declares: not those apply_change adds."""
     return [(n, e) for n, e in entities if not n.startswith(AUXILIARY_PREFIX)]
 
 

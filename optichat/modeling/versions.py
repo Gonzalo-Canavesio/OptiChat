@@ -1,6 +1,6 @@
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.termination import TerminationCondition
 
 
@@ -20,6 +20,6 @@ class VersionInfo(BaseModel):
     """How solving it ended."""
     objective_value: float | None
     """The value of its objective; None if solving found no solution."""
-    changes: tuple[ModelChange, ...] = ()
-    """The changes, applied in order to its parent, that created it; () for the base
+    change: CodeChange | None = None
+    """The change, applied to its parent, that created it; None for the base
     version."""

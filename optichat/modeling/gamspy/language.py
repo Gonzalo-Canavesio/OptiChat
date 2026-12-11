@@ -1,6 +1,5 @@
 import json
 import os
-from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -8,9 +7,9 @@ import gamspy as gp
 from pydantic import TypeAdapter
 
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
-from optichat.modeling.gamspy.changes import apply_changes as apply_model_changes
+from optichat.modeling.gamspy.changes import apply_change as apply_model_change
 from optichat.modeling.gamspy.diagnosis import elastic_model, gurobi_iis
 from optichat.modeling.gamspy.solver import solve_gamspy_model
 from optichat.modeling.gamspy.structure import model_structure
@@ -34,10 +33,10 @@ _MODEL_FILE = "_optichat_model_file"
 that file's absolute Path."""
 
 _CHANGES = "_optichat_changes"
-"""The attribute of a gp.Model holding every change GAMSPy.apply_changes applied
+"""The attribute of a gp.Model holding every change GAMSPy.apply_change applied
 to it, in order, as a tuple."""
 
-_CHANGES_ADAPTER = TypeAdapter(tuple[ModelChange, ...])
+_CHANGES_ADAPTER = TypeAdapter(tuple[CodeChange, ...])
 
 
 class _SnapshotIteratedSet(set):
@@ -81,15 +80,13 @@ class GAMSPy(ModelingLanguage[gp.Model]):
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
 
-    def apply_changes(
-        self, model: gp.Model, changes: Sequence[ModelChange]
-    ) -> gp.Model:
-        """Apply `changes` (see gamspy/changes.py) and add them to the ones the
+    def apply_change(self, model: gp.Model, change: CodeChange) -> gp.Model:
+        """Apply `change` (see gamspy/changes.py) and add it to the ones the
         model remembers, which `save` keeps for `restore` to replay; return the
         model to use from then on (a new gp.Model when the code rebuilt it),
         which remembers them."""
-        applied = apply_model_changes(model, changes)
-        setattr(applied, _CHANGES, (*getattr(model, _CHANGES, ()), *changes))
+        applied = apply_model_change(model, change)
+        setattr(applied, _CHANGES, (*getattr(model, _CHANGES, ()), change))
         return applied
 
     def save(self, model: gp.Model, directory: Path) -> None:
@@ -153,7 +150,9 @@ class GAMSPy(ModelingLanguage[gp.Model]):
                 f"The model file {model_file} no longer defines the GAMSPy model "
                 f"'{model_name}'."
             )
-        return self.apply_changes(model, changes)
+        for change in changes:
+            model = self.apply_change(model, change)
+        return model
 
     def elastic_model(self, model: gp.Model, solver: Solver) -> ElasticModel:
         return elastic_model(model, solver)

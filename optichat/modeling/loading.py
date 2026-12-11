@@ -3,7 +3,7 @@ import pickle
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.child import child_environment, kill_tree
 from optichat.modeling.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
@@ -250,7 +250,7 @@ def _load_model_file_in_process(
     _, model = _run_model_file(model_path)
     solved = solve(model, solver)
     saved = save_solved_version(
-        solved, solver, directory, base_version(model_path), parent=None, changes=()
+        solved, solver, directory, base_version(model_path), parent=None, change=None
     )
     return LoadedModel(
         modeling_language=solved.language.name,
@@ -277,11 +277,11 @@ def save_solved_version(
     directory: Path,
     version: str,
     parent: str | None,
-    changes: Sequence[ModelChange],
+    change: CodeChange | None,
 ) -> SavedVersion:
     """Save a model just solved with `solver` as <directory>/<version>/: the model
     and its structure, its diagnosis (with `solver`) if it is infeasible, and last
-    its version.json, created now from `parent` with `changes`, so the version is
+    its version.json, created now from `parent` with `change`, so the version is
     listed only once complete. The same steps for a loaded model file (the base
     version) and for a version created from another (what_if.create_version)."""
     structure = solved.structure()
@@ -297,7 +297,7 @@ def save_solved_version(
         created_at=datetime.now(UTC),
         status=structure.solution.status,
         objective_value=structure.solution.objective_value,
-        changes=tuple(changes),
+        change=change,
     )
     save_version_info(directory, info)
     return SavedVersion(info=info, structure=structure, diagnosis=diagnosis)

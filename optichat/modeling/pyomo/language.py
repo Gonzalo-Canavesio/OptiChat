@@ -1,14 +1,13 @@
-from collections.abc import Sequence
 from pathlib import Path
 
 import cloudpickle
 import pyomo.environ as pyo
 
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.pyomo import diagnosis, duals
-from optichat.modeling.pyomo.changes import apply_changes as apply_model_changes
+from optichat.modeling.pyomo.changes import apply_change as apply_model_change
 from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
 from optichat.modeling.pyomo.structure import model_structure
 from optichat.modeling.solvers import Solver
@@ -44,10 +43,10 @@ class Pyomo(ModelingLanguage[pyo.ConcreteModel]):
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
 
-    def apply_changes(
-        self, model: pyo.ConcreteModel, changes: Sequence[ModelChange]
+    def apply_change(
+        self, model: pyo.ConcreteModel, change: CodeChange
     ) -> pyo.ConcreteModel:
-        return apply_model_changes(model, changes)
+        return apply_model_change(model, change)
 
     def save(self, model: pyo.ConcreteModel, directory: Path) -> None:
         """Pickle the model (cloudpickle) to <directory>/model.pkl."""

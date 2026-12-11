@@ -1,14 +1,13 @@
-from collections.abc import Sequence
 from pathlib import Path
 
 import amplpy
 
 from optichat.modeling.ampl import diagnosis, persistence
-from optichat.modeling.ampl.changes import apply_changes as apply_model_changes
+from optichat.modeling.ampl.changes import apply_change as apply_model_change
 from optichat.modeling.ampl.solver import solve_ampl_model
 from optichat.modeling.ampl.structure import model_structure
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
@@ -31,10 +30,8 @@ class AMPL(ModelingLanguage[amplpy.AMPL]):
     ) -> ModelStructure:
         return model_structure(model, termination_condition)
 
-    def apply_changes(
-        self, model: amplpy.AMPL, changes: Sequence[ModelChange]
-    ) -> amplpy.AMPL:
-        return apply_model_changes(model, changes)
+    def apply_change(self, model: amplpy.AMPL, change: CodeChange) -> amplpy.AMPL:
+        return apply_model_change(model, change)
 
     def save(self, model: amplpy.AMPL, directory: Path) -> None:
         """Save the model (persistence.save)."""

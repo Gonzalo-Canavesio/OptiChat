@@ -1,10 +1,9 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType, get_original_bases
 from typing import Any, ClassVar, get_args, get_origin
 
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import ElasticModel, IisMember
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
@@ -85,14 +84,13 @@ class ModelingLanguage[M](ABC):
         """
 
     @abstractmethod
-    def apply_changes(self, model: M, changes: Sequence[ModelChange]) -> M:
-        """Apply `changes` to `model`, in order, and return the model to use from
-        then on: `model` itself, changed in place, unless a change binds a new
-        model object to `model` (e.g. code that rebuilds a GAMSPy gp.Model), in
-        which case `model` must no longer be used.
+    def apply_change(self, model: M, change: CodeChange) -> M:
+        """Apply `change` to `model` and return the model to use from then on:
+        `model` itself, changed in place, unless the change binds a new model
+        object to `model` (e.g. code that rebuilds a GAMSPy gp.Model), in which
+        case `model` must no longer be used.
 
-        They must be the changes validate_changes returned for the model's
-        structure. Raise whatever a change's code raises (see changes.run_code).
+        Raise whatever the change's code raises (see changes.run_code).
         """
 
     @abstractmethod

@@ -64,13 +64,20 @@ file (GRB_LICENSE_FILE or ~/gurobi.lic) instead."""
 def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """The environment of a run_in_child process: the variables of `environ`
     that KEPT_VARIABLES or KEPT_PREFIXES keep, without any whose name looks like a
-    secret (SECRET_MARKERS)."""
+    secret (looks_secret)."""
     return {
         name: value
         for name, value in environ.items()
         if (name in KEPT_VARIABLES or name.startswith(KEPT_PREFIXES))
-        and not any(marker in name.upper() for marker in SECRET_MARKERS)
+        and not looks_secret(name)
     }
+
+
+def looks_secret(name: str) -> bool:
+    """Whether the environment variable `name` looks like it holds a secret: it
+    contains one of SECRET_MARKERS, in any case. The one rule for both lines of
+    defense: child_environment and changes.run_code."""
+    return any(marker in name.upper() for marker in SECRET_MARKERS)
 
 
 def main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:

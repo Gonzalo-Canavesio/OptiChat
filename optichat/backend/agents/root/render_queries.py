@@ -5,7 +5,7 @@ from optichat.backend.agents.illustrator.render import (
     IMMUTABLE_NOTE,
     parameter_note,
 )
-from optichat.modeling.changes import ModelChange
+from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.queries import (
     ACTIVE_TOLERANCE,
@@ -163,21 +163,18 @@ def render_versions(
     ]
     for version in versions:
         if isinstance(version, str):
-            name, parent, changes = version, None, ()
+            name, parent, change = version, None, None
             status = None if base is None else base.solution.status
             objective = None if base is None else base.solution.objective_value
         else:
-            name, parent, changes = version.name, version.parent, version.changes
+            name, parent, change = version.name, version.parent, version.change
             status, objective = version.status, version.objective_value
         if parent is None:
             origin = "the base version, loaded from the model file."
-        elif changes:
-            origin = (
-                f"created from {_code(parent)} by these changes: "
-                f"{'; '.join(map(_change, changes))}."
-            )
+        elif change is not None:
+            origin = f"created from {_code(parent)} by the change: {_change(change)}."
         else:
-            origin = f"created from {_code(parent)} without changes."
+            origin = f"created from {_code(parent)} without a change."
         if status is None:
             outcome = "Solver result: unknown (its structure could not be read)."
         else:
@@ -193,19 +190,16 @@ def render_created_version(
     warnings: Sequence[str],
 ) -> str:
     """The version make_code_change created, as Markdown: its name, its parent
-    and the changes as applied, the warnings about them, how solving ended and
+    and the change as applied, the warnings about it, how solving ended and
     its objective against the parent's objective `parent_objective`; for an
     infeasible version, where to read why."""
     name = _code(info.name)
     parent = _code(info.parent or "")
     lines = [f"## New model version {name}", ""]
-    if info.changes:
-        lines.append(
-            f"Created from {parent} by these changes: "
-            f"{'; '.join(map(_change, info.changes))}."
-        )
+    if info.change is not None:
+        lines.append(f"Created from {parent} by the change: {_change(info.change)}.")
     else:
-        lines.append(f"Created from {parent} without changes.")
+        lines.append(f"Created from {parent} without a change.")
     lines.append("")
     if warnings:
         lines += ["Warnings:", *(f"- {warning}" for warning in warnings), ""]
@@ -628,7 +622,7 @@ def _binding_change(change: BindingChange) -> list[str]:
     ]
 
 
-def _change(change: ModelChange) -> str:
+def _change(change: CodeChange) -> str:
     """One change that created a version, by its description alone: the chat
     never shows its code (S11)."""
     return f"{change.description.strip()} (a change written as code)"

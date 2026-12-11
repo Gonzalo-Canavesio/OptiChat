@@ -1,11 +1,8 @@
-"""Applying model changes (optichat/modeling/changes.py), code changes, to a
-GAMSPy model."""
-
-from collections.abc import Sequence
+"""Applying a code change (optichat/modeling/changes.py) to a GAMSPy model."""
 
 import gamspy as gp
 
-from optichat.modeling.changes import CodeChange, ModelChange, run_code
+from optichat.modeling.changes import CodeChange, run_code
 
 _ATTRIBUTES = "_optichat_"
 """The start of the names of the attributes OptiChat keeps on a gp.Model (e.g.
@@ -13,12 +10,11 @@ the model file it was found in, gamspy/language.py), which a model the code
 rebuilds carries over."""
 
 
-def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
-    """Apply `changes` to `model`, in order (see ModelingLanguage.apply_changes),
-    and return the model to use from then on: `model`, unless a change rebuilt
-    it.
+def apply_change(model: gp.Model, change: CodeChange) -> gp.Model:
+    """Apply `change` to `model` (see ModelingLanguage.apply_change) and return
+    the model to use from then on: `model`, unless the code rebuilt it.
 
-    A code change runs with `model` and `gp` (gamspy) as its globals
+    The code runs with `model` and `gp` (gamspy) as its globals
     (changes.run_code). Adding or removing an equation, or changing the
     objective, needs a new gp.Model bound to `model` (assigning
     `model.equations` alone is not solved), under the same name: GAMSPy's
@@ -26,13 +22,6 @@ def apply_changes(model: gp.Model, changes: Sequence[ModelChange]) -> gp.Model:
     runs the code again. The new model gets the OptiChat attributes of `model`
     it lacks.
     """
-    for change in changes:
-        model = _after_code(model, change)
-    return model
-
-
-def _after_code(model: gp.Model, change: CodeChange) -> gp.Model:
-    """The model `change`'s code leaves in `model` (see apply_changes)."""
     result = run_code(model, change, gp.Model, "GAMSPy Model", gp=gp)
     if result is model:
         return model

@@ -1,12 +1,11 @@
-"""Applying model changes (optichat/modeling/changes.py), code changes, to an
-AMPL model (T4 of odd/tasks/ampl-language.md, S5)."""
+"""Applying a code change (optichat/modeling/changes.py) to an AMPL model (T4 of
+odd/tasks/ampl-language.md, S5)."""
 
-from collections.abc import Sequence
 from typing import Any, cast
 
 from amplpy import AMPL
 
-from optichat.modeling.changes import ModelChange, run_code
+from optichat.modeling.changes import CodeChange, run_code
 from optichat.modeling.structure import Index
 
 AUXILIARY_PREFIX = "_optichat_"
@@ -15,26 +14,25 @@ AUXILIARY_PREFIX = "_optichat_"
 leaves out (ampl/structure.py): they are OptiChat's, not the model's."""
 
 
-def apply_changes(model: AMPL, changes: Sequence[ModelChange]) -> AMPL:
-    """Apply `changes` to `model`, in order (see ModelingLanguage.apply_changes),
-    and return the model to use from then on: `model`, changed in place, unless
-    a code change bound another AMPL object to `model`.
+def apply_change(model: AMPL, change: CodeChange) -> AMPL:
+    """Apply `change` to `model` (see ModelingLanguage.apply_change) and return
+    the model to use from then on: `model`, changed in place, unless the code
+    bound another AMPL object to `model`.
 
-    A code change runs with `model`, the AMPL object, as its only global (it
-    changes the model with `model.eval(...)`; changes.run_code); the saved
-    snapshot keeps what it did, so a version restores from its snapshot without
-    applying its changes again.
+    The code runs with `model`, the AMPL object, as its only global (it changes
+    the model with `model.eval(...)`; changes.run_code); the saved snapshot
+    keeps what it did, so a version restores from its snapshot without applying
+    its change again.
 
     A constraint, or one instance, dropped with AMPL's `drop` (by the model or
     by the code of an earlier version) stays in the saved snapshot. A later
     data change (`let`, a redeclared variable) makes AMPL take a dropped
     instance back, so every instance already dropped before this call is
-    dropped again after all the changes.
+    dropped again after the change.
     """
     drops = _dropped(model)
-    for change in changes:
-        model = run_code(model, change, AMPL, "AMPL object")
-    # By name, after the changes: the code may have replaced the amplpy objects
+    model = run_code(model, change, AMPL, "AMPL object")
+    # By name, after the change: the code may have replaced the amplpy objects
     # of the dropped instances
     for name, index in drops:
         _constraint(model, name, index).drop()

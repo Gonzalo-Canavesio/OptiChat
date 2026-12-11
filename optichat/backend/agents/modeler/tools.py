@@ -26,7 +26,7 @@ from optichat.backend.agents.root.tools import (
     version_structure,
 )
 from optichat.modeling import what_if
-from optichat.modeling.changes import CodeChange, InvalidChangeError
+from optichat.modeling.changes import CodeChange, invalid_change_message
 from optichat.modeling.solvers import Solver
 from optichat.modeling.structure import ModelStructure
 
@@ -246,7 +246,9 @@ async def _try_code(
             solver,
             solve=bool(solve),
         )
-    except (InvalidChangeError, what_if.VersionError) as e:
+    except ValidationError as e:
+        return tool_error(f"{invalid_change_message(e)}\nNo version was created.")
+    except what_if.VersionError as e:
         return tool_error(f"{e}\nNo version was created.")
     except Exception:
         logger.exception("The tool try_code failed")
@@ -299,12 +301,8 @@ async def _make_code_change(
     version it created (None when it created none)."""
     try:
         change = CodeChange(description=description, code=code)  # type: ignore[arg-type]
-    except ValidationError:
-        return (
-            tool_error("code and description must be text."),
-            "retry",
-            None,
-        )
+    except ValidationError as e:
+        return tool_error(invalid_change_message(e)), "retry", None
     try:
         structure = await asyncio.to_thread(version_structure, versions, version)
         if isinstance(structure, dict):
@@ -317,11 +315,9 @@ async def _make_code_change(
                 what_if.create_version,
                 versions.model_objects_dir,
                 structure.version,
-                [change],
+                change,
                 solver,
             )
-        except InvalidChangeError as e:
-            return tool_error(str(e)), "retry", None
         except FileNotFoundError:  # its structure vanished meanwhile
             return (
                 tool_error(f"The chat has no model version {structure.version!r}."),
