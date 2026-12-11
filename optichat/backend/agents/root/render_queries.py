@@ -417,6 +417,22 @@ def no_effect_warning(structure: ModelStructure, parent: ModelStructure) -> str 
     )
 
 
+def unchanged_warning(structure: ModelStructure, parent: ModelStructure) -> str | None:
+    """The warning for a version a code change created, `structure`, equal to
+    its `parent` in everything the structure holds (sets, parameters,
+    variables, constraints, objective and solution): the code changed nothing,
+    most often because it built a new model and never bound it to `model`
+    (changes.run_code solves what `model` holds). None otherwise."""
+    if structure != parent:
+        return None
+    return (
+        "The code change did not change the model: its sets, parameters, "
+        "variables, constraints, objective and solution all equal the parent's. "
+        "If the code built a new model, bind it to `model` (e.g. model = new); "
+        "otherwise check that the code changes `model` itself."
+    )
+
+
 def _percent(relative: float) -> str:
     """A relative change (0.25 for +25%) as a signed percentage."""
     percent = relative * 100

@@ -17,6 +17,7 @@ from optichat.backend.agents.root.render_queries import (
     no_effect_warning,
     render_created_solution,
     render_created_version,
+    unchanged_warning,
 )
 from optichat.backend.agents.root.tools import (
     ChatVersions,
@@ -145,8 +146,10 @@ def modeler_tools(
         printed, its error (line and message) if it failed, how solving ended,
         the objective and its change from the version's, the solution values
         that changed from the version's or are nonzero ("(was ...)" after a
-        changed one), and a warning when the new variable instances all end at
-        0 with the version's objective. Nothing is saved: no version is created
+        changed one), a warning when the code left the model as the version's
+        (e.g. it built a new model without binding it to `model`), and a
+        warning when the new variable instances all end at 0 with the
+        version's objective. Nothing is saved: no version is created
         and the version never changes. Every trial starts again from the
         version, so give the whole code each time.
 
@@ -185,15 +188,15 @@ def modeler_tools(
 
         The text gives the new version's name and its parent, the change's
         description, how solving ended, the new objective value and its change
-        from the parent's objective (absolute and relative), and a warning
-        when the new variable instances all end at 0 with the parent's
-        objective; when the new version is infeasible the text says so. An
-        error its code raises, or a model it builds that cannot be solved (e.g.
-        a nonlinear term in a linear model), comes back as an error to correct
-        and try again, at most 3 failed calls per request; a version that could
-        not be created otherwise (its solve took too long or its process died)
-        comes back as an error to report, not to retry. Either way no version
-        is created.
+        from the parent's objective (absolute and relative), a warning when
+        the code left the model as the parent's, and a warning when the new
+        variable instances all end at 0 with the parent's objective; when the
+        new version is infeasible the text says so. An error its code raises,
+        or a model it builds that cannot be solved (e.g. a nonlinear term in a
+        linear model), comes back as an error to correct and try again, at
+        most 3 failed calls per request; a version that could not be created
+        otherwise (its solve took too long or its process died) comes back as
+        an error to report, not to retry. Either way no version is created.
 
         Args:
             code: Python for the model's language, at most 20000 characters,
@@ -279,10 +282,17 @@ def _render_trial(
         delta = solution.objective_value - before.objective_value
         objective += f" (was {before.objective_value}, change {delta:+g})"
     lines += [objective, ""]
-    if warning := no_effect_warning(tried.structure, parent):
+    for warning in _warnings(tried.structure, parent):
         lines += [f"Warning: {warning}", ""]
     lines.append(render_created_solution("trial", tried.structure, version, parent))
     return "\n".join(lines)
+
+
+def _warnings(structure: ModelStructure, parent: ModelStructure) -> tuple[str, ...]:
+    """The warnings about a code change that made `structure` from `parent`:
+    it changed nothing, or its new variables had no effect (S28)."""
+    found = (unchanged_warning(structure, parent), no_effect_warning(structure, parent))
+    return tuple(warning for warning in found if warning is not None)
 
 
 _Outcome = Literal["created", "retry", "stop"]
@@ -328,11 +338,10 @@ async def _make_code_change(
             # Failing code is fixable by other code; a timeout or a dead
             # process is not
             return tool_error(str(e)), "retry" if e.raised_in_child else "stop", None
-        warnings: tuple[str, ...] = ()
-        if no_effect := no_effect_warning(created.structure, parent):
-            warnings = (no_effect,)  # S28
         result = render_created_version(
-            created.info, parent.solution.objective_value, warnings
+            created.info,
+            parent.solution.objective_value,
+            _warnings(created.structure, parent),
         )
         recorder = _created_versions.get()
         if recorder is not None:
