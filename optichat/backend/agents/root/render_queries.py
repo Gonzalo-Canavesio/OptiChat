@@ -7,40 +7,44 @@ from optichat.backend.agents.illustrator.render import (
 )
 from optichat.modeling.changes import CodeChange
 from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
-from optichat.modeling.queries import (
+from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
-    VALUE_TOLERANCE,
-    AliasInfo,
-    BindingChange,
-    ChangeApplied,
-    ComponentList,
-    ComponentSummary,
-    ConstraintPresence,
-    ConstraintValues,
-    EntryRef,
-    ExpressionValues,
-    Headroom,
-    IndexedSetValues,
-    ListPage,
     NoDualsReason,
-    ObjectiveInfo,
-    ParameterDifference,
-    ParameterEffects,
-    ParameterUse,
-    ParameterValues,
     QueryError,
-    ScenarioCheck,
-    SetValues,
     SortApplied,
     SortKey,
     SortOrder,
+)
+from optichat.modeling.queries.comparison import (
+    VALUE_TOLERANCE,
+    BindingChange,
+    ConstraintPresence,
+    ListPage,
+    ParameterDifference,
     ValueChange,
-    ValueSummary,
     VariableDifference,
     VariableState,
-    VariableValues,
     VersionComparison,
+)
+from optichat.modeling.queries.components import (
+    AliasInfo,
+    ComponentList,
+    ComponentSummary,
+    ConstraintValues,
+    ExpressionValues,
+    IndexedSetValues,
+    ObjectiveInfo,
+    ParameterValues,
+    SetValues,
+    ValueSummary,
+    VariableValues,
+)
+from optichat.modeling.queries.effects import Headroom, ParameterEffects, ParameterUse
+from optichat.modeling.queries.scenarios import (
+    ChangeApplied,
+    EntryRef,
+    ScenarioCheck,
     ViolatedInstance,
 )
 from optichat.modeling.structure import ExpressionForm, Index, Label, ModelStructure

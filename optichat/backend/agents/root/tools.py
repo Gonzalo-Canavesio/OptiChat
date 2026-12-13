@@ -13,13 +13,28 @@ from optichat.backend.agents.root.render_queries import (
     render_read_version,
     render_versions,
 )
-from optichat.modeling import queries
 from optichat.modeling.diagnosis import Diagnosis
 from optichat.modeling.persistence import (
     list_versions,
     load_diagnosis,
     load_structure,
     load_version_info,
+)
+from optichat.modeling.queries import comparison
+from optichat.modeling.queries.common import QueryError
+from optichat.modeling.queries.components import (
+    ComponentList,
+    ComponentValues,
+    get_component,
+    list_components,
+)
+from optichat.modeling.queries.effects import ParameterEffects, get_parameter_effects
+from optichat.modeling.queries.scenarios import (
+    DEFAULT_SCENARIOS,
+    DEFAULT_SEED,
+    ParameterChange,
+    ScenarioCheck,
+    check_scenarios,
 )
 from optichat.modeling.structure import Label, ModelStructure
 from optichat.modeling.versions import VersionInfo
@@ -397,8 +412,8 @@ def model_tools(
 
     async def check_scenarios(
         changes: list[ScenarioChange],
-        scenarios: int = queries.DEFAULT_SCENARIOS,
-        seed: int = queries.DEFAULT_SEED,
+        scenarios: int = DEFAULT_SCENARIOS,
+        seed: int = DEFAULT_SEED,
         distribution: str = "uniform",
         offset: int = 0,
         version: str = "",
@@ -587,7 +602,7 @@ def model_tools(
                     return tool_error(model)
                 models.append(model)
                 names.append(structure.version)
-            result = queries.compare_versions(
+            result = comparison.compare_versions(
                 models[0],
                 models[1],
                 a_name=names[0],
@@ -675,7 +690,7 @@ async def _answer(
         if isinstance(model, str):
             return tool_error(model)
         result = query(model)
-        if isinstance(result, queries.QueryError):
+        if isinstance(result, QueryError):
             return {"result": render_error(result)}
         return {
             "result": render_read_version(structure.version)
@@ -688,16 +703,16 @@ async def _answer(
 
 def _list_components(
     model: ModelStructure, kind: object, pattern: object, offset: object
-) -> queries.ComponentList | queries.QueryError:
+) -> ComponentList | QueryError:
     if not isinstance(kind, str | None):
-        return queries.QueryError(message=f"kind must be a text, not {kind!r}.")
+        return QueryError(message=f"kind must be a text, not {kind!r}.")
     if not isinstance(pattern, str | None):
-        return queries.QueryError(message=f"pattern must be a text, not {pattern!r}.")
+        return QueryError(message=f"pattern must be a text, not {pattern!r}.")
     page_offset = _integer(offset)
     if page_offset is None:
-        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
+        return QueryError(message=f"offset must be an integer, not {offset!r}.")
     wanted_kind = (kind or "").strip().casefold() or None
-    return queries.list_components(
+    return list_components(
         model,
         kind=wanted_kind,  # type: ignore[arg-type]  # list_components checks it
         pattern=pattern,
@@ -712,22 +727,20 @@ def _get_component(
     offset: object,
     sort_by: object = "",
     order: object = "",
-) -> queries.ComponentValues | queries.QueryError:
+) -> ComponentValues | QueryError:
     if not isinstance(name, str) or not name.strip():
-        return queries.QueryError(
-            message=f"name must be a component's name, not {name!r}."
-        )
+        return QueryError(message=f"name must be a component's name, not {name!r}.")
     page_offset = _integer(offset)
     if page_offset is None:
-        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
+        return QueryError(message=f"offset must be an integer, not {offset!r}.")
     index_filter = _index_filter(index)
-    if isinstance(index_filter, queries.QueryError):
+    if isinstance(index_filter, QueryError):
         return index_filter
     if not isinstance(sort_by, str | None):
-        return queries.QueryError(message=f"sort_by must be a text, not {sort_by!r}.")
+        return QueryError(message=f"sort_by must be a text, not {sort_by!r}.")
     if not isinstance(order, str | None):
-        return queries.QueryError(message=f"order must be a text, not {order!r}.")
-    return queries.get_component(
+        return QueryError(message=f"order must be a text, not {order!r}.")
+    return get_component(
         model,
         name.strip(),
         index=index_filter,
@@ -739,25 +752,23 @@ def _get_component(
 
 def _get_parameter_effects(
     model: ModelStructure, name: object, index: object, offset: object
-) -> queries.ParameterEffects | queries.QueryError:
+) -> ParameterEffects | QueryError:
     if not isinstance(name, str) or not name.strip():
-        return queries.QueryError(
-            message=f"name must be a parameter's name, not {name!r}."
-        )
+        return QueryError(message=f"name must be a parameter's name, not {name!r}.")
     page_offset = _integer(offset)
     if page_offset is None:
-        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
+        return QueryError(message=f"offset must be an integer, not {offset!r}.")
     labels = _index_filter(index)
-    if isinstance(labels, queries.QueryError):
+    if isinstance(labels, QueryError):
         return labels
     if labels is not None and any(label is None for label in labels):
-        return queries.QueryError(
+        return QueryError(
             message=(
                 "index names one entry: give one label at every position, "
                 f'without "*", not {index!r}.'
             )
         )
-    return queries.get_parameter_effects(
+    return get_parameter_effects(
         model,
         name.strip(),
         index=[label for label in labels or () if label is not None],
@@ -772,9 +783,9 @@ def _check_scenarios(
     seed: object,
     distribution: object,
     offset: object,
-) -> queries.ScenarioCheck | queries.QueryError:
+) -> ScenarioCheck | QueryError:
     if not isinstance(changes, list | tuple) or not changes:
-        return queries.QueryError(
+        return QueryError(
             message=(
                 "changes must be a list of changes, each with parameter, index, "
                 f"mode and numbers, not {changes!r}."
@@ -783,25 +794,21 @@ def _check_scenarios(
     parsed = []
     for number, change in enumerate(changes, start=1):
         one = _scenario_change(change, number)
-        if isinstance(one, queries.QueryError):
+        if isinstance(one, QueryError):
             return one
         parsed.append(one)
     count = _integer(scenarios)
     if count is None:
-        return queries.QueryError(
-            message=f"scenarios must be an integer, not {scenarios!r}."
-        )
+        return QueryError(message=f"scenarios must be an integer, not {scenarios!r}.")
     random_seed = _integer(seed)
     if random_seed is None:
-        return queries.QueryError(message=f"seed must be an integer, not {seed!r}.")
+        return QueryError(message=f"seed must be an integer, not {seed!r}.")
     if not isinstance(distribution, str | None):
-        return queries.QueryError(
-            message=f"distribution must be a text, not {distribution!r}."
-        )
+        return QueryError(message=f"distribution must be a text, not {distribution!r}.")
     page_offset = _integer(offset)
     if page_offset is None:
-        return queries.QueryError(message=f"offset must be an integer, not {offset!r}.")
-    return queries.check_scenarios(
+        return QueryError(message=f"offset must be an integer, not {offset!r}.")
+    return check_scenarios(
         model,
         parsed,
         scenarios=count,
@@ -811,13 +818,11 @@ def _check_scenarios(
     )
 
 
-def _scenario_change(
-    change: object, number: int
-) -> queries.ParameterChange | queries.QueryError:
+def _scenario_change(change: object, number: int) -> ParameterChange | QueryError:
     """The change an LLM wrote, as the query takes it."""
     where = f"Change {number}"
     if not isinstance(change, dict):
-        return queries.QueryError(
+        return QueryError(
             message=(
                 f"{where} must be an object with parameter, index, mode and "
                 f"numbers, not {change!r}."
@@ -825,7 +830,7 @@ def _scenario_change(
         )
     unknown = sorted(map(str, set(change) - set(ScenarioChange.__annotations__)))
     if unknown:
-        return queries.QueryError(
+        return QueryError(
             message=(
                 f"{where} has unknown fields: {', '.join(unknown)}. Fields: "
                 "parameter, index, mode, numbers."
@@ -833,31 +838,29 @@ def _scenario_change(
         )
     name = change.get("parameter")
     if not isinstance(name, str) or not name.strip():
-        return queries.QueryError(
+        return QueryError(
             message=f"{where}: parameter must be a parameter's name, not {name!r}."
         )
     index = _index_filter(change.get("index"))
-    if isinstance(index, queries.QueryError):
+    if isinstance(index, QueryError):
         return index.model_copy(update={"message": f"{where}: {index.message}"})
     mode = change.get("mode")
     if not isinstance(mode, str):
-        return queries.QueryError(
-            message=f"{where}: mode must be a text, not {mode!r}."
-        )
+        return QueryError(message=f"{where}: mode must be a text, not {mode!r}.")
     mode_name = _MODE_ALIASES.get(mode.strip(), choice(mode))
     numbers = change.get("numbers")
     if isinstance(numbers, int | float | str) and not isinstance(numbers, bool):
         numbers = [numbers]
     if not isinstance(numbers, list | tuple):
-        return queries.QueryError(
+        return QueryError(
             message=f"{where}: numbers must be a list of numbers, not {numbers!r}."
         )
     values = [_number(n) for n in numbers]
     if any(value is None for value in values):
-        return queries.QueryError(
+        return QueryError(
             message=f"{where}: numbers must be a list of numbers, not {numbers!r}."
         )
-    return queries.ParameterChange(
+    return ParameterChange(
         parameter=name.strip(),
         index=index,
         mode=mode_name,
@@ -888,7 +891,7 @@ def choice(text: str | None) -> str:
 
 def _index_filter(
     index: object,
-) -> list[Label | None] | None | queries.QueryError:
+) -> list[Label | None] | None | QueryError:
     """The index filter an LLM wrote, with "*" (or null) for any label; a single
     label counts as a one-position filter."""
     if index is None:
@@ -896,7 +899,7 @@ def _index_filter(
     if isinstance(index, str | int | float) and not isinstance(index, bool):
         index = [index]
     if not isinstance(index, list | tuple):
-        return queries.QueryError(
+        return QueryError(
             message=f'index must be a list of labels (e.g. ["a", "*"]), not {index!r}.'
         )
     labels: list[Label | None] = []
@@ -906,7 +909,7 @@ def _index_filter(
         elif isinstance(label, str | int | float) and not isinstance(label, bool):
             labels.append(label)
         else:
-            return queries.QueryError(
+            return QueryError(
                 message=(
                     f"Each label of index must be a text or a number, not {label!r}."
                 )
@@ -933,8 +936,6 @@ def tool_error(message: str, similar_names: list[str] | None = None) -> ToolResu
     suggest, if any, as Markdown."""
     return {
         "result": render_error(
-            queries.QueryError(
-                message=message, similar_names=tuple(similar_names or ())
-            )
+            QueryError(message=message, similar_names=tuple(similar_names or ()))
         )
     }
