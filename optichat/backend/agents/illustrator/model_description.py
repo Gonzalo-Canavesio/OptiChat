@@ -2,7 +2,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from optichat.modeling.structure import ModelStructure
+from optichat.modeling.core.structure import ModelStructure
 
 MAX_TITLE_LENGTH = 80
 """Most characters of a chat title."""

@@ -14,17 +14,17 @@ from pyomo.core.base.var import IndexedVar
 from pyomo.opt import SolverFactory
 from pyomo.solvers.plugins.solvers.gurobi_persistent import GurobiPersistent
 
-from optichat.modeling.diagnosis import (
+from optichat.modeling.core.diagnosis import (
     ElasticSolution,
     IisMember,
     ViolationKey,
     ViolationSide,
 )
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import Index
+from optichat.modeling.core.termination import has_solution
 from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
 from optichat.modeling.pyomo.structure import _index
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import Index
-from optichat.modeling.termination import has_solution
 
 
 def _instance_index(component: IndexedComponent, key: Hashable) -> Index | None:

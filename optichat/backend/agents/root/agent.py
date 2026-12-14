@@ -5,7 +5,7 @@ from optichat.backend.agents.root.prompt import ROOT_PROMPT
 from optichat.backend.agents.root.tools import ChatVersions, model_tools
 from optichat.backend.config.llm import build_adk_model
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 
 def create_root_agent(

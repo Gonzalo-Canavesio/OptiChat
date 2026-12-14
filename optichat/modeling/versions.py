@@ -1,7 +1,7 @@
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from optichat.modeling.changes import CodeChange
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.termination import TerminationCondition
 
 
 class VersionInfo(BaseModel):

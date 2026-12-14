@@ -22,8 +22,7 @@ from pyomo.core.expr.visitor import (
     identify_variables,
 )
 
-from optichat.modeling.pyomo.rates import objective_rates, slack_rates
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ConstraintSense,
     ConstraintValue,
@@ -42,11 +41,12 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import (
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     stopped_by_limit,
 )
+from optichat.modeling.pyomo.rates import objective_rates, slack_rates
 
 
 def model_structure(

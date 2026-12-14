@@ -5,8 +5,8 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
-from optichat.modeling.structure import Index, _Frozen
-from optichat.modeling.termination import (
+from optichat.modeling.core.structure import Index, _Frozen
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     is_infeasible,

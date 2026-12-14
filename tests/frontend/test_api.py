@@ -10,7 +10,7 @@ from optichat.frontend.api import (
     fetch_chats,
     send_message,
 )
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 from tests.frontend.helpers import multipart, uploaded_file
 
 

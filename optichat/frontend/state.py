@@ -7,7 +7,7 @@ from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 ViewType = Literal["chat", "settings"]
 

@@ -1,5 +1,5 @@
 """What the infeasibility diagnosis needs from GAMSPy: the elastic model of a loaded
-model and its Gurobi IIS (see optichat.modeling.diagnosis).
+model and its Gurobi IIS (see optichat.modeling.core.diagnosis).
 
 Both solve new models in the loaded model's container, and GAMSPy loads every
 symbol of a solved model back into the container whatever `load_symbols` says.
@@ -21,18 +21,18 @@ import gamspy as gp
 from gamspy._algebra.condition import Condition
 from gamspy._types import OperableType
 
-from optichat.modeling.diagnosis import (
+from optichat.modeling.core.diagnosis import (
     ElasticSolution,
     IisMember,
     ViolationKey,
     ViolationSide,
 )
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import Index
+from optichat.modeling.core.termination import TerminationCondition, has_solution
 from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 from optichat.modeling.gamspy.solver import solver_name, to_termination_condition
 from optichat.modeling.gamspy.structure import _written_domain
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import Index
-from optichat.modeling.termination import TerminationCondition, has_solution
 
 _RELAXED_SIDES: dict[str, tuple[ViolationSide, ...]] = {
     "=e=": ("lower", "upper"),

@@ -17,7 +17,7 @@ from optichat.backend.agents.root.render_queries import render_created_solution
 from optichat.backend.agents.root.tools import ChatVersions
 from optichat.backend.config.llm import build_adk_model
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 MODELER_NAME = "change_model"
 """The modeler's name, which is also the name of the tool root calls it with."""

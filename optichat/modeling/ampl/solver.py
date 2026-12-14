@@ -6,8 +6,8 @@ import contextlib
 from amplpy import AMPL, modules
 
 from optichat.modeling.ampl import hide_solver_modules
-from optichat.modeling.solvers import Solver
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.termination import TerminationCondition
 
 # Solver -> AMPL solver name (an amplpy solver module)
 AMPL_SOLVERS: dict[Solver, str] = {

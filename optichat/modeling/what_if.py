@@ -20,7 +20,9 @@ from functools import partial
 from pathlib import Path
 
 from optichat.modeling.changes import CODE_FILE_NAME, CodeChange
-from optichat.modeling.diagnosis import Diagnosis
+from optichat.modeling.core.diagnosis import Diagnosis
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.loading import (
     LOAD_WAIT_SECONDS,
     SavedVersion,
@@ -33,9 +35,7 @@ from optichat.modeling.persistence import (
     restore_model,
 )
 from optichat.modeling.registry import language_of
-from optichat.modeling.solvers import Solver
 from optichat.modeling.solving import solve
-from optichat.modeling.structure import ModelStructure
 from optichat.modeling.versions import VersionInfo
 
 VERSION_WAIT_SECONDS: float = LOAD_WAIT_SECONDS

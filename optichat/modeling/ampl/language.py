@@ -8,10 +8,10 @@ from optichat.modeling.ampl.solver import solve_ampl_model
 from optichat.modeling.ampl.structure import model_structure
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import CodeChange
-from optichat.modeling.diagnosis import ElasticModel, IisMember
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.diagnosis import ElasticModel, IisMember
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.core.termination import TerminationCondition
 
 
 class AMPL(ModelingLanguage[amplpy.AMPL]):

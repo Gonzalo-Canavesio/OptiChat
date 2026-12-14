@@ -4,10 +4,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from optichat.modeling.diagnosis import Diagnosis
+from optichat.modeling.core.diagnosis import Diagnosis
+from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.registry import get_language
 from optichat.modeling.solving import SolvedModel
-from optichat.modeling.structure import ModelStructure
 from optichat.modeling.versions import VersionInfo
 
 _LANGUAGE_FILE = "language.json"

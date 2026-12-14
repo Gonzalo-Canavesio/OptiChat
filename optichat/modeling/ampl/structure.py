@@ -37,7 +37,7 @@ from typing import Any, Literal
 from amplpy import AMPL
 
 from optichat.modeling.ampl.changes import AUXILIARY_PREFIX
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ConstraintSense,
     ConstraintValue,
@@ -54,7 +54,7 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import (
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     stopped_by_limit,

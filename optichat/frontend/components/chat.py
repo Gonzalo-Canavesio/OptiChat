@@ -15,7 +15,7 @@ from optichat.frontend.state import (
     state,
 )
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 # The browser takes the focus away from the chat input while it is disabled waiting
 # for a response, and does not give it back when it is enabled again. This script,

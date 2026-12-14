@@ -10,8 +10,7 @@ from gamspy._symbols.base import BaseSymbol
 from gamspy._symbols.implicits.implicit_equation import ImplicitEquation
 from gamspy._symbols.implicits.implicit_symbol import ImplicitSymbol
 
-from optichat.modeling.gamspy.extractor import HELPER_PREFIX
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ConstraintValue,
     Index,
@@ -25,11 +24,12 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import (
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     stopped_by_limit,
 )
+from optichat.modeling.gamspy.extractor import HELPER_PREFIX
 
 if TYPE_CHECKING:
     from optichat.modeling.gamspy.rates import ModelRates

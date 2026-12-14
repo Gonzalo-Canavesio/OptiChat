@@ -18,7 +18,7 @@ from optichat.backend.chat_state import ChatState
 from optichat.backend.chats import APP_NAME, USER_ID, ChatStore
 from optichat.backend.initialization import InitializedModel
 from optichat.llm.models import ProfileConfig
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 logger = logging.getLogger(__name__)
 

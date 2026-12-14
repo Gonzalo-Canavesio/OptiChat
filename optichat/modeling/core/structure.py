@@ -2,7 +2,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from optichat.modeling.termination import (
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     is_infeasible,

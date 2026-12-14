@@ -4,6 +4,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
+from optichat.modeling.core.structure import (
+    ConstraintValue,
+    Index,
+    Label,
+    ModelStructure,
+    Parameter,
+    SlackRate,
+)
+from optichat.modeling.core.termination import has_solution
 from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
@@ -20,15 +29,6 @@ from optichat.modeling.queries.common import (
     _same_label,
     _select,
 )
-from optichat.modeling.structure import (
-    ConstraintValue,
-    Index,
-    Label,
-    ModelStructure,
-    Parameter,
-    SlackRate,
-)
-from optichat.modeling.termination import has_solution
 
 ChangeMode = Literal["absolute", "plus_minus", "plus", "minus", "times"]
 """How a scenario change gives the range of an entry's new value: "absolute"

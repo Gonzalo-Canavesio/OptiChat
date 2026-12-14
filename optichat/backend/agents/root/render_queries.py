@@ -6,7 +6,19 @@ from optichat.backend.agents.illustrator.render import (
     parameter_note,
 )
 from optichat.modeling.changes import CodeChange
-from optichat.modeling.diagnosis import Diagnosis, IisMember, Violation
+from optichat.modeling.core.diagnosis import Diagnosis, IisMember, Violation
+from optichat.modeling.core.structure import (
+    ExpressionForm,
+    Index,
+    Label,
+    ModelStructure,
+)
+from optichat.modeling.core.termination import (
+    TerminationCondition,
+    has_solution,
+    is_infeasible,
+    stopped_by_limit,
+)
 from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
@@ -46,13 +58,6 @@ from optichat.modeling.queries.scenarios import (
     EntryRef,
     ScenarioCheck,
     ViolatedInstance,
-)
-from optichat.modeling.structure import ExpressionForm, Index, Label, ModelStructure
-from optichat.modeling.termination import (
-    TerminationCondition,
-    has_solution,
-    is_infeasible,
-    stopped_by_limit,
 )
 from optichat.modeling.versions import VersionInfo
 

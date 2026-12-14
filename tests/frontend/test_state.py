@@ -5,7 +5,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from optichat.frontend.state import SessionStateManager, queue_feedback
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 DEFAULTS = {
     "current_view": "chat",

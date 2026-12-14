@@ -28,8 +28,8 @@ from optichat.backend.agents.root.tools import (
 )
 from optichat.modeling import what_if
 from optichat.modeling.changes import CodeChange, invalid_change_message
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import ModelStructure
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
 
 logger = logging.getLogger(__name__)
 

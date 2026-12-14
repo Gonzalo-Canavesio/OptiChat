@@ -1,6 +1,16 @@
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from optichat.modeling.core.structure import (
+    Constraint,
+    Index,
+    Label,
+    ModelStructure,
+    Parameter,
+    Variable,
+    VariableValue,
+)
+from optichat.modeling.core.termination import TerminationCondition, has_solution
 from optichat.modeling.queries.common import (
     MAX_ENTRIES,
     QueryError,
@@ -12,16 +22,6 @@ from optichat.modeling.queries.common import (
     _paginate,
     _Result,
 )
-from optichat.modeling.structure import (
-    Constraint,
-    Index,
-    Label,
-    ModelStructure,
-    Parameter,
-    Variable,
-    VariableValue,
-)
-from optichat.modeling.termination import TerminationCondition, has_solution
 
 VALUE_TOLERANCE = 1e-6
 """Smallest change of a variable's value, relative to the size of the value (at

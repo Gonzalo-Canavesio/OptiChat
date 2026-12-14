@@ -1,7 +1,7 @@
 from collections.abc import Callable, Sequence
 
 from optichat.backend.initialization import InitializedModel, UploadedFile
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ExpressionForm,
     Index,

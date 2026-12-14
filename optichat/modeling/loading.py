@@ -15,12 +15,15 @@ from typing import Any
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import CodeChange
 from optichat.modeling.child import child_environment, kill_tree
-from optichat.modeling.diagnosis import (
+from optichat.modeling.core.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
     diagnose,
     failed_diagnosis,
 )
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.core.termination import is_infeasible
 from optichat.modeling.model_file import run_model_file
 from optichat.modeling.persistence import (
     save,
@@ -29,10 +32,7 @@ from optichat.modeling.persistence import (
     save_version_info,
 )
 from optichat.modeling.registry import find_model
-from optichat.modeling.solvers import Solver
 from optichat.modeling.solving import SolvedModel, solve
-from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import is_infeasible
 from optichat.modeling.versions import VersionInfo
 
 LOAD_TIMEOUT_SECONDS: float = 120

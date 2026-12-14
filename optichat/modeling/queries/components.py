@@ -2,6 +2,24 @@ import math
 from collections.abc import Iterable
 from typing import Literal, get_args
 
+from optichat.modeling.core.structure import (
+    Constraint,
+    ExpressionForm,
+    ExpressionValue,
+    Index,
+    IndexedSet,
+    ModelSet,
+    ModelStructure,
+    NamedExpression,
+    Objective,
+    Parameter,
+    ParameterValue,
+    SetAlias,
+    SetMembers,
+    Variable,
+    VariableValue,
+)
+from optichat.modeling.core.termination import TerminationCondition
 from optichat.modeling.queries.common import (
     MAX_ENTRIES,
     ComponentKind,
@@ -26,24 +44,6 @@ from optichat.modeling.queries.common import (
     _sorted,
     no_duals_reason,
 )
-from optichat.modeling.structure import (
-    Constraint,
-    ExpressionForm,
-    ExpressionValue,
-    Index,
-    IndexedSet,
-    ModelSet,
-    ModelStructure,
-    NamedExpression,
-    Objective,
-    Parameter,
-    ParameterValue,
-    SetAlias,
-    SetMembers,
-    Variable,
-    VariableValue,
-)
-from optichat.modeling.termination import TerminationCondition
 
 _DOC_LENGTH = 160
 MAX_TEXT = 2000

@@ -4,7 +4,7 @@ from streamlit.testing.v1 import AppTest
 
 from optichat.llm import profiles
 from optichat.llm.store import save_items
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 from tests.frontend.helpers import (
     INCOMPLETE_PROFILE,
     PROFILE,

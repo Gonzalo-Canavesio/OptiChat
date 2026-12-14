@@ -4,7 +4,7 @@ import httpx
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from optichat.frontend.state import ChatInfo
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 API_BASE_URL = "http://localhost:8000"
 

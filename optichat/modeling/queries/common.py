@@ -6,7 +6,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ConstraintValue,
     Index,
@@ -20,7 +20,7 @@ from optichat.modeling.structure import (
     SetAlias,
     Variable,
 )
-from optichat.modeling.termination import has_solution, stopped_by_limit
+from optichat.modeling.core.termination import has_solution, stopped_by_limit
 
 MAX_ENTRIES = 50
 """Most entries (components, values, members) one query returns."""

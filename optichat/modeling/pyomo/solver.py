@@ -1,8 +1,8 @@
 from pyomo.opt import SolverFactory, SolverResults
 from pyomo.opt import TerminationCondition as PyomoCondition
 
-from optichat.modeling.solvers import Solver
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.termination import TerminationCondition
 
 SOLVERS: dict[Solver, tuple[str, str]] = {
     Solver.GUROBI: ("gurobi", "TimeLimit"),

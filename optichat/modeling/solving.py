@@ -2,10 +2,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.core.termination import TerminationCondition
 from optichat.modeling.registry import language_of
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import TerminationCondition
 
 
 @dataclass(frozen=True)

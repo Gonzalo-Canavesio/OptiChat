@@ -4,7 +4,7 @@ import httpx
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 from tests.frontend.helpers import (
     PROFILE,
     button,
@@ -69,7 +69,7 @@ def _selection_app():
 def _dialog_app():
     from optichat.frontend.components.chat import render_create_chat_dialog
     from optichat.frontend.state import state
-    from optichat.modeling.solvers import Solver
+    from optichat.modeling.core.solvers import Solver
     from tests.frontend.helpers import PROFILE
 
     state.initialize()
@@ -84,7 +84,7 @@ def _spanish_dialog_app():
 
     from optichat.frontend.components.chat import render_create_chat_dialog
     from optichat.frontend.state import state
-    from optichat.modeling.solvers import Solver
+    from optichat.modeling.core.solvers import Solver
     from tests.frontend.helpers import PROFILE
 
     state.initialize()

@@ -3,7 +3,7 @@ import re
 import pytest
 from pydantic import ValidationError
 
-from optichat.modeling.structure import (
+from optichat.modeling.core.structure import (
     Constraint,
     ConstraintValue,
     ModelSet,
@@ -17,7 +17,7 @@ from optichat.modeling.structure import (
     Variable,
     VariableValue,
 )
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.termination import TerminationCondition
 
 ALL_STATUSES: tuple[TerminationCondition, ...] = (
     "optimal",

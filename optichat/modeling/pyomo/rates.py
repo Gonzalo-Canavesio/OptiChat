@@ -20,7 +20,7 @@ from pyomo.core.expr.numeric_expr import (
 from pyomo.core.expr.numvalue import native_numeric_types
 from pyomo.core.expr.visitor import identify_mutable_parameters
 
-from optichat.modeling.structure import Index, ParameterRate, SlackRate
+from optichat.modeling.core.structure import Index, ParameterRate, SlackRate
 
 Naming = Callable[[ParamData], tuple[str, Index]]
 """The name of a parameter entry's component and its index, as the structure

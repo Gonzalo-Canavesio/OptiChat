@@ -36,8 +36,8 @@ from optichat.backend.runs import (
 )
 from optichat.llm.models import ProfileConfig
 from optichat.llm.profiles import get_llm_profile_by_label
+from optichat.modeling.core.solvers import Solver
 from optichat.modeling.loading import base_version
-from optichat.modeling.solvers import Solver
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 

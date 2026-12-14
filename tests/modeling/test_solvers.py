@@ -1,6 +1,6 @@
 import pytest
 
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 EXPECTED = {
     Solver.CBC: ("cbc", "CBC"),

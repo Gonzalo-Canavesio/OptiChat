@@ -5,18 +5,18 @@ import pyomo.environ as pyo
 
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import CodeChange
-from optichat.modeling.diagnosis import ElasticModel, IisMember
-from optichat.modeling.pyomo import diagnosis, duals
-from optichat.modeling.pyomo.changes import apply_change as apply_model_change
-from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
-from optichat.modeling.pyomo.structure import model_structure
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import (
+from optichat.modeling.core.diagnosis import ElasticModel, IisMember
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     stopped_by_limit,
 )
+from optichat.modeling.pyomo import diagnosis, duals
+from optichat.modeling.pyomo.changes import apply_change as apply_model_change
+from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
+from optichat.modeling.pyomo.structure import model_structure
 
 _MODEL_FILE = "model.pkl"
 """The file, in a saved version's directory, that holds the pickled model."""

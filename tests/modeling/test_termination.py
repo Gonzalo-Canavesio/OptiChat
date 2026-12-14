@@ -2,7 +2,7 @@ from typing import get_args
 
 import pytest
 
-from optichat.modeling.termination import (
+from optichat.modeling.core.termination import (
     TerminationCondition,
     has_solution,
     is_infeasible,

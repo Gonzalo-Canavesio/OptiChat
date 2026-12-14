@@ -1,5 +1,5 @@
 """Infeasibility diagnosis of AMPL models: the elastic model and the Gurobi IIS
-(T5 of odd/tasks/ampl-language.md, S5; see optichat.modeling.diagnosis).
+(T5 of odd/tasks/ampl-language.md, S5; see optichat.modeling.core.diagnosis).
 
 Both work on a copy of the model (persistence.copy_model) with AMPL's presolve
 off (`option presolve 0`): presolve runs whenever AMPL generates the problem,
@@ -53,15 +53,15 @@ from optichat.modeling.ampl.structure import (
     _rows,
     _split_top_level,
 )
-from optichat.modeling.diagnosis import (
+from optichat.modeling.core.diagnosis import (
     ElasticSolution,
     IisMember,
     ViolationKey,
     ViolationSide,
 )
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import Index
-from optichat.modeling.termination import has_solution
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import Index
+from optichat.modeling.core.termination import has_solution
 
 _RELATIONS = ("<=", ">=", "==", "!=", "=", "<", ">")
 """Relational operators, the two-character ones first."""

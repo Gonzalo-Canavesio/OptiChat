@@ -2,6 +2,15 @@ import math
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
+from optichat.modeling.core.structure import (
+    ConstraintValue,
+    Index,
+    Label,
+    ModelStructure,
+    ParameterRate,
+    SlackRate,
+)
+from optichat.modeling.core.termination import has_solution
 from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
@@ -16,15 +25,6 @@ from optichat.modeling.queries.common import (
     _same_label,
     no_duals_reason,
 )
-from optichat.modeling.structure import (
-    ConstraintValue,
-    Index,
-    Label,
-    ModelStructure,
-    ParameterRate,
-    SlackRate,
-)
-from optichat.modeling.termination import has_solution
 
 
 class InstanceRef(_Result):

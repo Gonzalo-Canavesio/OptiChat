@@ -9,7 +9,7 @@ from optichat.frontend.components.chat import (
 )
 from optichat.frontend.state import queue_feedback, show_feedback, state
 from optichat.llm.profiles import get_llm_profiles
-from optichat.modeling.solvers import Solver
+from optichat.modeling.core.solvers import Solver
 
 
 def _open_chat(chat_id: str) -> None:

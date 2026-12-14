@@ -12,7 +12,7 @@ from optichat.backend.agents.illustrator.model_description import (
     description_errors,
 )
 from optichat.backend.initialization import InitializedModel, uploaded_text
-from optichat.modeling.structure import ModelStructure
+from optichat.modeling.core.structure import ModelStructure
 
 SUBMIT_TOOL_NAME = "submit_description"
 """Name of the tool the illustrator submits its description with."""

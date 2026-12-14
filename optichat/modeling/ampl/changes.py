@@ -6,7 +6,7 @@ from typing import Any, cast
 from amplpy import AMPL
 
 from optichat.modeling.changes import CodeChange, run_code
-from optichat.modeling.structure import Index
+from optichat.modeling.core.structure import Index
 
 AUXILIARY_PREFIX = "_optichat_"
 """The start of the names of the components OptiChat adds to an AMPL model

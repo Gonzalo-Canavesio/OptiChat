@@ -18,9 +18,9 @@ from collections.abc import Mapping
 
 import pyomo.environ as pyo
 
+from optichat.modeling.core.solvers import Solver
 from optichat.modeling.pyomo.solver import _Solver
 from optichat.modeling.pyomo.structure import is_lp
-from optichat.modeling.solvers import Solver
 
 DUAL = "dual"
 """Name of the suffix with the duals of the constraint instances."""

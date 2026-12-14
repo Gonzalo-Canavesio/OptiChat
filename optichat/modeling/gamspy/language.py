@@ -8,15 +8,15 @@ from pydantic import TypeAdapter
 
 from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.changes import CodeChange
-from optichat.modeling.diagnosis import ElasticModel, IisMember
+from optichat.modeling.core.diagnosis import ElasticModel, IisMember
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.core.termination import TerminationCondition
 from optichat.modeling.gamspy.changes import apply_change as apply_model_change
 from optichat.modeling.gamspy.diagnosis import elastic_model, gurobi_iis
 from optichat.modeling.gamspy.solver import solve_gamspy_model
 from optichat.modeling.gamspy.structure import model_structure
 from optichat.modeling.model_file import run_model_file
-from optichat.modeling.solvers import Solver
-from optichat.modeling.structure import ModelStructure
-from optichat.modeling.termination import TerminationCondition
 
 _REPLAY_FILE = "gamspy.json"
 """The file, in a saved version's directory, with what `restore` replays:

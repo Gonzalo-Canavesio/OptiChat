@@ -3,8 +3,8 @@ reading how it ended."""
 
 import gamspy as gp
 
-from optichat.modeling.solvers import Solver
-from optichat.modeling.termination import TerminationCondition
+from optichat.modeling.core.solvers import Solver
+from optichat.modeling.core.termination import TerminationCondition
 
 # Solver -> GAMS solver name
 GAMSPY_SOLVERS: dict[Solver, str] = {
