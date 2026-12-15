@@ -1,8 +1,8 @@
-"""Applying a code change (optichat/modeling/changes.py) to a GAMSPy model."""
+"""Applying a code change (optichat/modeling/execution/changes.py) to a GAMSPy model."""
 
 import gamspy as gp
 
-from optichat.modeling.changes import CodeChange, run_code
+from optichat.modeling.execution.changes import CodeChange, run_code
 
 _ATTRIBUTES = "_optichat_"
 """The start of the names of the attributes OptiChat keeps on a gp.Model (e.g.

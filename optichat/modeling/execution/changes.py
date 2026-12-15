@@ -3,7 +3,7 @@ import os
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
-from optichat.modeling.child import looks_secret
+from optichat.modeling.execution.child import looks_secret
 
 MAX_CODE_CHARACTERS = 20_000
 

@@ -13,8 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import CodeChange
-from optichat.modeling.child import child_environment, kill_tree
 from optichat.modeling.core.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
@@ -24,7 +22,9 @@ from optichat.modeling.core.diagnosis import (
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.core.termination import is_infeasible
-from optichat.modeling.model_file import run_model_file
+from optichat.modeling.execution.changes import CodeChange
+from optichat.modeling.execution.child import child_environment, kill_tree
+from optichat.modeling.execution.model_file import run_model_file
 from optichat.modeling.persistence import (
     save,
     save_diagnosis,
@@ -196,12 +196,13 @@ def run_in_child[T](
 _BOOTSTRAP = (
     "import pickle, sys\n"
     "sys.path[:] = pickle.load(sys.stdin.buffer)\n"
-    "from optichat.modeling.child import main\n"
+    "from optichat.modeling.execution.child import main\n"
     "main(sys.stdin.buffer, int(sys.argv[1]), int(sys.argv[2]))\n"
 )
 """The program of a run_in_child process: take this process's sys.path, then
-run optichat.modeling.child.main. Its arguments are the descriptor of the result
-pipe, the pid of this process and the process name (only shown by ps)."""
+run optichat.modeling.execution.child.main. Its arguments are the descriptor of
+the result pipe, the pid of this process and the process name (only shown by
+ps)."""
 
 
 def _send_job(

@@ -2,7 +2,7 @@ from types import ModuleType
 
 import pyomo.environ as pyo
 
-from optichat.modeling.changes import CodeChange, run_code
+from optichat.modeling.execution.changes import CodeChange, run_code
 
 
 def apply_change(model: pyo.ConcreteModel, change: CodeChange) -> pyo.ConcreteModel:

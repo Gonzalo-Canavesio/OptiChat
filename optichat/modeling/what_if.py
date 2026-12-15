@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from optichat.modeling.changes import CODE_FILE_NAME, CodeChange
 from optichat.modeling.core.diagnosis import Diagnosis
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.execution.changes import CODE_FILE_NAME, CodeChange
 from optichat.modeling.loading import (
     LOAD_WAIT_SECONDS,
     SavedVersion,

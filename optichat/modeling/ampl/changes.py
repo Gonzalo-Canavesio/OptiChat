@@ -1,12 +1,12 @@
-"""Applying a code change (optichat/modeling/changes.py) to an AMPL model (T4 of
-odd/tasks/ampl-language.md, S5)."""
+"""Applying a code change (optichat/modeling/execution/changes.py) to an AMPL
+model (T4 of odd/tasks/ampl-language.md, S5)."""
 
 from typing import Any, cast
 
 from amplpy import AMPL
 
-from optichat.modeling.changes import CodeChange, run_code
 from optichat.modeling.core.structure import Index
+from optichat.modeling.execution.changes import CodeChange, run_code
 
 AUXILIARY_PREFIX = "_optichat_"
 """The start of the names of the components OptiChat adds to an AMPL model

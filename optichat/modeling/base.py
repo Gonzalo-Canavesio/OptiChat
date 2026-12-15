@@ -3,11 +3,11 @@ from pathlib import Path
 from types import ModuleType, get_original_bases
 from typing import Any, ClassVar, get_args, get_origin
 
-from optichat.modeling.changes import CodeChange
 from optichat.modeling.core.diagnosis import ElasticModel, IisMember
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.core.termination import TerminationCondition
+from optichat.modeling.execution.changes import CodeChange
 
 
 class ModelingLanguage[M](ABC):

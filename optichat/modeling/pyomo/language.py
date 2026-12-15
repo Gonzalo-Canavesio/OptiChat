@@ -4,7 +4,6 @@ import cloudpickle
 import pyomo.environ as pyo
 
 from optichat.modeling.base import ModelingLanguage
-from optichat.modeling.changes import CodeChange
 from optichat.modeling.core.diagnosis import ElasticModel, IisMember
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
@@ -13,6 +12,7 @@ from optichat.modeling.core.termination import (
     has_solution,
     stopped_by_limit,
 )
+from optichat.modeling.execution.changes import CodeChange
 from optichat.modeling.pyomo import diagnosis, duals
 from optichat.modeling.pyomo.changes import apply_change as apply_model_change
 from optichat.modeling.pyomo.solver import make_solver, results_termination_condition

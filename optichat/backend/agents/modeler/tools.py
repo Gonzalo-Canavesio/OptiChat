@@ -27,9 +27,9 @@ from optichat.backend.agents.root.tools import (
     version_structure,
 )
 from optichat.modeling import what_if
-from optichat.modeling.changes import CodeChange, invalid_change_message
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.execution.changes import CodeChange, invalid_change_message
 
 logger = logging.getLogger(__name__)
 

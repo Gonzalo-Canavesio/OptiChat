@@ -5,7 +5,6 @@ from optichat.backend.agents.illustrator.render import (
     IMMUTABLE_NOTE,
     parameter_note,
 )
-from optichat.modeling.changes import CodeChange
 from optichat.modeling.core.diagnosis import Diagnosis, IisMember, Violation
 from optichat.modeling.core.structure import (
     ExpressionForm,
@@ -19,6 +18,7 @@ from optichat.modeling.core.termination import (
     is_infeasible,
     stopped_by_limit,
 )
+from optichat.modeling.execution.changes import CodeChange
 from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,

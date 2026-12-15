@@ -4,15 +4,15 @@ import traceback
 import pytest
 from pydantic import ValidationError
 
-from optichat.modeling import changes
-from optichat.modeling.changes import (
+from optichat.modeling.execution import changes
+from optichat.modeling.execution.changes import (
     CODE_FILE_NAME,
     MAX_CODE_CHARACTERS,
     CodeChange,
     invalid_change_message,
     run_code,
 )
-from optichat.modeling.child import looks_secret
+from optichat.modeling.execution.child import looks_secret
 
 
 class Model:
