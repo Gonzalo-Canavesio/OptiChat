@@ -6,7 +6,7 @@ from typing import Any
 
 from optichat.modeling.core.diagnosis import Diagnosis
 from optichat.modeling.core.structure import ModelStructure
-from optichat.modeling.registry import get_language
+from optichat.modeling.languages.registry import get_language
 from optichat.modeling.solving import SolvedModel
 from optichat.modeling.versions import VersionInfo
 

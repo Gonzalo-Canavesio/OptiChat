@@ -5,9 +5,9 @@ import contextlib
 
 from amplpy import AMPL, modules
 
-from optichat.modeling.ampl import hide_solver_modules
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.termination import TerminationCondition
+from optichat.modeling.languages.ampl import hide_solver_modules
 
 # Solver -> AMPL solver name (an amplpy solver module)
 AMPL_SOLVERS: dict[Solver, str] = {
@@ -33,7 +33,7 @@ def solver_name(solver: Solver) -> str:
 
 def solver_executable(solver: Solver) -> str:
     """The full path of the solver's amplpy module driver, which is not on PATH
-    (see optichat/modeling/ampl/__init__), so that no other executable of that
+    (see optichat/modeling/languages/ampl/__init__), so that no other executable of that
     name is run instead; its AMPL name if the module is not installed."""
     name = solver_name(solver)
     return modules.find(name) or name

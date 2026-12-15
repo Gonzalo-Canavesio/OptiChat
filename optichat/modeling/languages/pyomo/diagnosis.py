@@ -23,8 +23,11 @@ from optichat.modeling.core.diagnosis import (
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import Index
 from optichat.modeling.core.termination import has_solution
-from optichat.modeling.pyomo.solver import make_solver, results_termination_condition
-from optichat.modeling.pyomo.structure import _index
+from optichat.modeling.languages.pyomo.solver import (
+    make_solver,
+    results_termination_condition,
+)
+from optichat.modeling.languages.pyomo.structure import _index
 
 
 def _instance_index(component: IndexedComponent, key: Hashable) -> Index | None:

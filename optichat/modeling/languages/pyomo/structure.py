@@ -46,7 +46,7 @@ from optichat.modeling.core.termination import (
     has_solution,
     stopped_by_limit,
 )
-from optichat.modeling.pyomo.rates import objective_rates, slack_rates
+from optichat.modeling.languages.pyomo.rates import objective_rates, slack_rates
 
 
 def model_structure(

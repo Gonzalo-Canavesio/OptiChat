@@ -9,8 +9,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from optichat.modeling.core.diagnosis import Diagnosis
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
+from optichat.modeling.languages.registry import get_language, language_names
 from optichat.modeling.loading import ModelFileError, load_model_file
-from optichat.modeling.registry import get_language, language_names
 
 
 def _registered_language(name: str) -> str:

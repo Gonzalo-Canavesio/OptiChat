@@ -2,16 +2,16 @@ from pathlib import Path
 
 import amplpy
 
-from optichat.modeling.ampl import diagnosis, persistence
-from optichat.modeling.ampl.changes import apply_change as apply_model_change
-from optichat.modeling.ampl.solver import solve_ampl_model
-from optichat.modeling.ampl.structure import model_structure
-from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.core.diagnosis import ElasticModel, IisMember
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.core.termination import TerminationCondition
 from optichat.modeling.execution.changes import CodeChange
+from optichat.modeling.languages.ampl import diagnosis, persistence
+from optichat.modeling.languages.ampl.changes import apply_change as apply_model_change
+from optichat.modeling.languages.ampl.solver import solve_ampl_model
+from optichat.modeling.languages.ampl.structure import model_structure
+from optichat.modeling.languages.base import ModelingLanguage
 
 
 class AMPL(ModelingLanguage[amplpy.AMPL]):

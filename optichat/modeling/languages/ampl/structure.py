@@ -36,7 +36,6 @@ from typing import Any, Literal
 
 from amplpy import AMPL
 
-from optichat.modeling.ampl.changes import AUXILIARY_PREFIX
 from optichat.modeling.core.structure import (
     Constraint,
     ConstraintSense,
@@ -59,6 +58,7 @@ from optichat.modeling.core.termination import (
     has_solution,
     stopped_by_limit,
 )
+from optichat.modeling.languages.ampl.changes import AUXILIARY_PREFIX
 
 _KEYWORDS = ("subject to", "minimize", "maximize", "param", "set", "var")
 _IDENTIFIER = re.compile(r"(?<![\w.])[A-Za-z_]\w*")

@@ -30,9 +30,12 @@ from optichat.modeling.core.diagnosis import (
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import Index
 from optichat.modeling.core.termination import TerminationCondition, has_solution
-from optichat.modeling.gamspy.extractor import HELPER_PREFIX
-from optichat.modeling.gamspy.solver import solver_name, to_termination_condition
-from optichat.modeling.gamspy.structure import _written_domain
+from optichat.modeling.languages.gamspy.extractor import HELPER_PREFIX
+from optichat.modeling.languages.gamspy.solver import (
+    solver_name,
+    to_termination_condition,
+)
+from optichat.modeling.languages.gamspy.structure import _written_domain
 
 _RELAXED_SIDES: dict[str, tuple[ViolationSide, ...]] = {
     "=e=": ("lower", "upper"),

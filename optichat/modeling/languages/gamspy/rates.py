@@ -34,9 +34,9 @@ from gamspy._symbols.implicits.implicit_symbol import ImplicitSymbol
 from gamspy.math.misc import MathOp
 
 from optichat.modeling.core.structure import Index, ParameterRate, SlackRate
-from optichat.modeling.gamspy.diagnosis import _unique_prefix
-from optichat.modeling.gamspy.extractor import HELPER_PREFIX
-from optichat.modeling.gamspy.structure import _sense, _tree_symbols
+from optichat.modeling.languages.gamspy.diagnosis import _unique_prefix
+from optichat.modeling.languages.gamspy.extractor import HELPER_PREFIX
+from optichat.modeling.languages.gamspy.structure import _sense, _tree_symbols
 
 
 @dataclass(frozen=True)

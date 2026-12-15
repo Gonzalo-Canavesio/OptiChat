@@ -29,10 +29,10 @@ from optichat.modeling.core.termination import (
     has_solution,
     stopped_by_limit,
 )
-from optichat.modeling.gamspy.extractor import HELPER_PREFIX
+from optichat.modeling.languages.gamspy.extractor import HELPER_PREFIX
 
 if TYPE_CHECKING:
-    from optichat.modeling.gamspy.rates import ModelRates
+    from optichat.modeling.languages.gamspy.rates import ModelRates
 
 _SENSES: dict[str, Literal["minimize", "maximize"]] = {
     "MIN": "minimize",
@@ -63,9 +63,10 @@ def model_structure(
     them, for every solver, as the change of the objective per unit increase of
     an equation's bound or a variable's level, the convention of
     `ConstraintValue.dual`. With a solution of an LP or a MIP, also the rates of
-    its equation instances and objective (see optichat.modeling.gamspy.rates)."""
+    its equation instances and objective (see
+    optichat.modeling.languages.gamspy.rates)."""
     # rates.py builds on this module's helpers
-    from optichat.modeling.gamspy.rates import model_rates
+    from optichat.modeling.languages.gamspy.rates import model_rates
 
     container = model.container
     autogen = set(model._autogen_symbols)

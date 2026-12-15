@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 # through explicit parameters, and model files load in a child process
 # (modeling/loading.py). The process-wide state left is append-only or thread-safe:
 # GAMSPy's Model._autogen_symbols is iterated over a copy
-# (modeling/gamspy/language.py), Pyomo's TempfileManager is per thread. A chat's
-# lock exists only while one of its runs holds or awaits it.
+# (modeling/languages/gamspy/language.py), Pyomo's TempfileManager is per thread. A
+# chat's lock exists only while one of its runs holds or awaits it.
 _chat_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
 

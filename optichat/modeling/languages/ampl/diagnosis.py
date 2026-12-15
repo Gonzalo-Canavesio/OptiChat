@@ -41,18 +41,6 @@ from typing import Any
 
 from amplpy import AMPL
 
-from optichat.modeling.ampl.changes import AUXILIARY_PREFIX
-from optichat.modeling.ampl.persistence import _subscript, copy_model
-from optichat.modeling.ampl.solver import solve_ampl_model
-from optichat.modeling.ampl.structure import (
-    _DUMMY_IN,
-    _declaration,
-    _identifiers,
-    _outside_quotes,
-    _own,
-    _rows,
-    _split_top_level,
-)
 from optichat.modeling.core.diagnosis import (
     ElasticSolution,
     IisMember,
@@ -62,6 +50,18 @@ from optichat.modeling.core.diagnosis import (
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import Index
 from optichat.modeling.core.termination import has_solution
+from optichat.modeling.languages.ampl.changes import AUXILIARY_PREFIX
+from optichat.modeling.languages.ampl.persistence import _subscript, copy_model
+from optichat.modeling.languages.ampl.solver import solve_ampl_model
+from optichat.modeling.languages.ampl.structure import (
+    _DUMMY_IN,
+    _declaration,
+    _identifiers,
+    _outside_quotes,
+    _own,
+    _rows,
+    _split_top_level,
+)
 
 _RELATIONS = ("<=", ">=", "==", "!=", "=", "<", ">")
 """Relational operators, the two-character ones first."""

@@ -12,7 +12,6 @@ from multiprocessing.reduction import ForkingPickler
 from pathlib import Path
 from typing import Any
 
-from optichat.modeling.base import ModelingLanguage
 from optichat.modeling.core.diagnosis import (
     DIAGNOSIS_TIME_LIMIT_SECONDS,
     Diagnosis,
@@ -25,13 +24,14 @@ from optichat.modeling.core.termination import is_infeasible
 from optichat.modeling.execution.changes import CodeChange
 from optichat.modeling.execution.child import child_environment, kill_tree
 from optichat.modeling.execution.model_file import run_model_file
+from optichat.modeling.languages.base import ModelingLanguage
+from optichat.modeling.languages.registry import find_model
 from optichat.modeling.persistence import (
     save,
     save_diagnosis,
     save_structure,
     save_version_info,
 )
-from optichat.modeling.registry import find_model
 from optichat.modeling.solving import SolvedModel, solve
 from optichat.modeling.versions import VersionInfo
 
