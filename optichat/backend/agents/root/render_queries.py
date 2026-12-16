@@ -19,6 +19,7 @@ from optichat.modeling.core.termination import (
     stopped_by_limit,
 )
 from optichat.modeling.execution.changes import CodeChange
+from optichat.modeling.lifecycle.version_info import VersionInfo
 from optichat.modeling.queries.common import (
     ACTIVE_TOLERANCE,
     MAX_ENTRIES,
@@ -59,7 +60,6 @@ from optichat.modeling.queries.scenarios import (
     ScenarioCheck,
     ViolatedInstance,
 )
-from optichat.modeling.versions import VersionInfo
 
 NO_VALUE = "no value"
 """What a table or text shows for a value that is missing (e.g. a variable of a

@@ -24,19 +24,19 @@ from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.execution.changes import CODE_FILE_NAME, CodeChange
 from optichat.modeling.languages.registry import language_of
-from optichat.modeling.loading import (
+from optichat.modeling.lifecycle.loading import (
     LOAD_WAIT_SECONDS,
     SavedVersion,
     run_in_child,
     save_solved_version,
 )
-from optichat.modeling.persistence import (
+from optichat.modeling.lifecycle.persistence import (
     load_structure,
     new_version,
     restore_model,
 )
-from optichat.modeling.solving import solve
-from optichat.modeling.versions import VersionInfo
+from optichat.modeling.lifecycle.solving import solve
+from optichat.modeling.lifecycle.version_info import VersionInfo
 
 VERSION_WAIT_SECONDS: float = LOAD_WAIT_SECONDS
 """How long create_version waits for its child: the same limits as loading a model

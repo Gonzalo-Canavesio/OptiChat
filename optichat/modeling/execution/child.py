@@ -1,4 +1,4 @@
-"""The child process of run_in_child (optichat/modeling/loading.py).
+"""The child process of run_in_child (optichat/modeling/lifecycle/loading.py).
 
 The child runs model files and code changes written by an LLM, so it starts from
 a clean explicit environment (child_environment) instead of the server's. It

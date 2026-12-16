@@ -15,12 +15,13 @@ from optichat.backend.agents.root.render_queries import (
 )
 from optichat.modeling.core.diagnosis import Diagnosis
 from optichat.modeling.core.structure import Label, ModelStructure
-from optichat.modeling.persistence import (
+from optichat.modeling.lifecycle.persistence import (
     list_versions,
     load_diagnosis,
     load_structure,
     load_version_info,
 )
+from optichat.modeling.lifecycle.version_info import VersionInfo
 from optichat.modeling.queries import comparison
 from optichat.modeling.queries.common import QueryError
 from optichat.modeling.queries.components import (
@@ -37,7 +38,6 @@ from optichat.modeling.queries.scenarios import (
     ScenarioCheck,
     check_scenarios,
 )
-from optichat.modeling.versions import VersionInfo
 
 logger = logging.getLogger(__name__)
 

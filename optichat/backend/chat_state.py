@@ -10,7 +10,7 @@ class ChatState(BaseModel):
     chat_name: str = Field(min_length=1)
     base_version: str = Field(min_length=1)
     """The version the chat's model was saved as when the chat was created
-    (modeling.loading.base_version)."""
+    (modeling.lifecycle.loading.base_version)."""
 
     @classmethod
     def from_state(cls, state: Mapping[str, Any]) -> Self:

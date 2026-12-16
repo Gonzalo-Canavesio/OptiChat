@@ -26,10 +26,10 @@ from optichat.backend.agents.root.tools import (
     tool_error,
     version_structure,
 )
-from optichat.modeling import what_if
 from optichat.modeling.core.solvers import Solver
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.execution.changes import CodeChange, invalid_change_message
+from optichat.modeling.lifecycle import what_if
 
 logger = logging.getLogger(__name__)
 

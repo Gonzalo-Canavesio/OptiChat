@@ -7,8 +7,8 @@ from typing import Any
 from optichat.modeling.core.diagnosis import Diagnosis
 from optichat.modeling.core.structure import ModelStructure
 from optichat.modeling.languages.registry import get_language
-from optichat.modeling.solving import SolvedModel
-from optichat.modeling.versions import VersionInfo
+from optichat.modeling.lifecycle.solving import SolvedModel
+from optichat.modeling.lifecycle.version_info import VersionInfo
 
 _LANGUAGE_FILE = "language.json"
 """The file, in a saved version's directory, that names the model's language."""

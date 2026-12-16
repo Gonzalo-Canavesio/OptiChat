@@ -26,14 +26,14 @@ from optichat.modeling.execution.child import child_environment, kill_tree
 from optichat.modeling.execution.model_file import run_model_file
 from optichat.modeling.languages.base import ModelingLanguage
 from optichat.modeling.languages.registry import find_model
-from optichat.modeling.persistence import (
+from optichat.modeling.lifecycle.persistence import (
     save,
     save_diagnosis,
     save_structure,
     save_version_info,
 )
-from optichat.modeling.solving import SolvedModel, solve
-from optichat.modeling.versions import VersionInfo
+from optichat.modeling.lifecycle.solving import SolvedModel, solve
+from optichat.modeling.lifecycle.version_info import VersionInfo
 
 LOAD_TIMEOUT_SECONDS: float = 120
 """How long loading, solving and saving one model file may take."""
