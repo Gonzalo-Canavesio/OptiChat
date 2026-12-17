@@ -62,6 +62,10 @@ pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-n auto"
 
+[tool.coverage.run]
+patch = ["subprocess", "_exit"]
+parallel = true
+
 [tool.setuptools]
 packages = ["optichat"]
 

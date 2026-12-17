@@ -1,13 +1,3 @@
-"""The child process of run_in_child (optichat/modeling/lifecycle/loading.py).
-
-The child runs model files and code changes written by an LLM, so it starts from
-a clean explicit environment (child_environment) instead of the server's. It
-stays in the server's process group, so a Ctrl+C or a closed terminal reaches
-it, and on Linux it dies with the server (PR_SET_PDEATHSIG) and adopts every
-process it starts that loses its parent (PR_SET_CHILD_SUBREAPER), so that
-kill_tree finds them all, even in another session.
-"""
-
 import ctypes
 import os
 import pickle
@@ -16,7 +6,7 @@ import sys
 import traceback
 from collections.abc import Mapping
 from multiprocessing.connection import Connection
-from typing import BinaryIO
+from typing import BinaryIO, NoReturn
 
 KEPT_VARIABLES = frozenset(
     {
@@ -48,23 +38,14 @@ KEPT_VARIABLES = frozenset(
         "GUROBI_HOME",
     }
 )
-"""The environment variables the child keeps: what Python, the locale and the
-solvers need to run and to find their licences."""
 
 KEPT_PREFIXES = ("LC_", "GAMS", "AMPL")
-"""Prefixes of the other variables the child keeps (locale, GAMS/GAMSPy and AMPL
-installation and licence settings)."""
 
 SECRET_MARKERS = ("SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "API_KEY")
-"""A kept variable whose name contains one of these is left out anyway. Gurobi
-Web License Service variables (GRB_WLS*) are never kept: put them in a gurobi.lic
-file (GRB_LICENSE_FILE or ~/gurobi.lic) instead."""
 
 
 def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """The environment of a run_in_child process: the variables of `environ`
-    that KEPT_VARIABLES or KEPT_PREFIXES keep, without any whose name looks like a
-    secret (looks_secret)."""
+    """The environment of a run_in_child process"""
     return {
         name: value
         for name, value in environ.items()
@@ -74,23 +55,16 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def looks_secret(name: str) -> bool:
-    """Whether the environment variable `name` looks like it holds a secret: it
-    contains one of SECRET_MARKERS, in any case. The one rule for both lines of
-    defense: child_environment and changes.run_code."""
     return any(marker in name.upper() for marker in SECRET_MARKERS)
 
 
 def main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
-    """Run the job run_in_child sent on `stdin` and send its outcome on
-    `result_descriptor`: ("ok", function(*args)) or ("error", description,
-    traceback). The bootstrap already set sys.path; `stdin` still holds the
-    pickled (function, args, describe). `parent` is the pid of the server.
+    """Run the job sent by run_in_child on `stdin` and send its outcome on
+    `result_descriptor`: ("ok", result) or ("error", description, traceback).
+    `parent` is the server's pid. This process ends as the job ends.
 
-    Every process the job started is killed before the result pipe closes, so
-    when run_in_child sees it close none of them is left, however the job ended
-    (a result, an exception, or sys.exit). A KeyboardInterrupt ends the process
-    with exit code 1, as the multiprocessing launcher did (CPython's own
-    handling would end it by SIGINT, code -2)."""
+    Whether the job returns, raises, exits or dies, every process it started
+    is killed (on Linux) before this process ends."""
     try:
         _main(stdin, result_descriptor, parent)
     except KeyboardInterrupt:
@@ -99,14 +73,30 @@ def main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
 
 
 def _main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
-    """What main does, without its KeyboardInterrupt handling."""
-    _prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
-    if os.getppid() != parent:  # the server died before PR_SET_PDEATHSIG
-        os._exit(1)
+    _die_with(parent)
     _prctl(_PR_SET_CHILD_SUBREAPER, 1)
     os.set_inheritable(result_descriptor, False)
-    function, args, describe = pickle.loads(pickle.load(stdin))
+    job = pickle.load(stdin)
     _detach_stdin()
+    if not sys.platform.startswith("linux"):
+        # Without PR_SET_PDEATHSIG a separate job process could outlive this one
+        _run_job(job, result_descriptor)
+        return
+    # The job runs in its own process, so a job that dies abruptly cannot take
+    # with it the process that cleans up after it
+    interrupt_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    supervisor = os.getpid()
+    if (job_pid := os.fork()) != 0:
+        os.close(result_descriptor)
+        _supervise(job_pid)
+    signal.signal(signal.SIGINT, interrupt_handler)
+    _die_with(supervisor)
+    _prctl(_PR_SET_CHILD_SUBREAPER, 1)
+    _run_job(job, result_descriptor)
+
+
+def _run_job(job: bytes, result_descriptor: int) -> None:
+    function, args, describe = pickle.loads(job)
     sender = Connection(result_descriptor, readable=False)
     try:
         try:
@@ -114,17 +104,38 @@ def _main(stdin: BinaryIO, result_descriptor: int, parent: int) -> None:
         except Exception as e:
             sender.send(("error", describe(e), traceback.format_exc()))
     finally:
-        kill_tree(os.getpid(), include_root=False)
         sender.close()
 
 
+def _supervise(job_pid: int) -> NoReturn:
+    """Wait for the job process, kill every process left, then end as the job
+    process ended."""
+    _, status = os.waitpid(job_pid, 0)
+    kill_tree(os.getpid(), include_root=False)
+    code = os.waitstatus_to_exitcode(status)
+    if code < 0:
+        import resource  # POSIX only
+
+        # No core dump of this process: the job already dumped one
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        _prctl(_PR_SET_DUMPABLE, 0)
+        if -code != signal.SIGKILL:
+            signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    os._exit(code if code >= 0 else 128 - code)
+
+
+def _die_with(parent: int) -> None:
+    """Be killed when `parent` dies (on Linux); exit now if it already did."""
+    _prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
+    if os.getppid() != parent:
+        os._exit(1)
+
+
 def kill_tree(root: int, *, include_root: bool) -> None:
-    """Kill with SIGKILL every descendant of `root` (and `root` itself when
-    `include_root`). They are stopped first (SIGSTOP), until no new one
-    appears, so none can start another meanwhile. Descendants are found on
-    Linux only (/proc/<pid>/task/<tid>/children); elsewhere only `root` is
-    killed. Processes that no longer exist or that this process may not signal
-    are skipped."""
+    """Kill every descendant of `root`, and `root` itself when `include_root`.
+    Descendants are only found on Linux; elsewhere only `root` is killed.
+    Processes that are gone or may not be signaled are skipped."""
     if include_root:
         _signal(root, signal.SIGSTOP)
     stopped: set[int] = set()
@@ -168,6 +179,7 @@ def _signal(pid: int, number: int) -> None:
 
 
 _PR_SET_PDEATHSIG = 1
+_PR_SET_DUMPABLE = 4
 _PR_SET_CHILD_SUBREAPER = 36
 """prctl options (linux/prctl.h)."""
 
