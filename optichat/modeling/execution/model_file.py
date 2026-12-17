@@ -1,6 +1,4 @@
-"""Running a user's model file as a module, shared by loading it (loading.py) and by
-a language whose restore re-runs it (GAMSPy)."""
-
+import errno
 import importlib.util
 import os
 import sys
@@ -11,9 +9,8 @@ from types import ModuleType
 def run_model_file(model_path: Path | str) -> ModuleType:
     """Run the model file from its own directory and return it as a module.
 
-    It runs user code and changes the process's cwd, sys.path and sys.modules, so
-    it must run in its own process (a child of run_in_child). Raises ValueError if
-    the file is not a .py file, and whatever the file itself raises.
+    Runs user code and changes the process (cwd, sys.path, sys.modules):
+    only a child process may call it.
     """
     model_path = os.path.abspath(model_path)
     if not model_path.endswith(".py"):
@@ -21,6 +18,8 @@ def run_model_file(model_path: Path | str) -> ModuleType:
             "Unsupported model file format: "
             f"{os.path.basename(model_path)}. Must be .py"
         )
+    if not os.path.isfile(model_path):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), model_path)
 
     base_dir = os.path.dirname(model_path)
     os.chdir(base_dir)
@@ -33,15 +32,29 @@ def run_model_file(model_path: Path | str) -> ModuleType:
     # the functions are pickled by value, so the .pkl is self-contained and loads
     # without the .py file.
     spec = importlib.util.spec_from_file_location("loaded_model", model_path)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"Cannot load {os.path.basename(model_path)} as a module.")
+    assert spec is not None and spec.loader is not None  # .py always has a loader
     module = importlib.util.module_from_spec(spec)
     modules_before = set(sys.modules)
-    spec.loader.exec_module(module)
-    # Helper modules the model imported from its directory are pickled by value too
-    for name in set(sys.modules) - modules_before:
-        module_file = getattr(sys.modules[name], "__file__", None) or ""
-        if os.path.abspath(module_file).startswith(base_dir + os.sep):
-            del sys.modules[name]
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        # Helper modules the model imported from its directory are pickled by
+        # value too, and do not outlive a model that raised
+        for name in set(sys.modules) - modules_before:
+            if _is_inside(sys.modules[name], base_dir):
+                del sys.modules[name]
 
     return module
+
+
+def _is_inside(module: ModuleType | None, directory: str) -> bool:
+    """Whether `module` was loaded from `directory`: its file, or, for a
+    package without __init__.py (namespace package, no __file__), every
+    directory of its __path__. A module with neither (builtin) is outside."""
+    module_file = getattr(module, "__file__", None)
+    locations = [module_file] if module_file else getattr(module, "__path__", [])
+    locations = list(locations or [])
+    return bool(locations) and all(
+        os.path.abspath(location).startswith(directory + os.sep)
+        for location in locations
+    )
