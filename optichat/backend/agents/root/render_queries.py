@@ -1356,16 +1356,19 @@ def render_diagnosis(
             "so why it is infeasible is not known.\n"
         )
     lines = [title, "", _DIAGNOSIS_STATUS[diagnosis.status]]
+    reason = (
+        f" Reason: {diagnosis.message.strip()}" if diagnosis.message.strip() else ""
+    )
     if diagnosis.status == "failed":
-        lines[-1] += f" Reason: {diagnosis.message.strip()}"
-    elif diagnosis.message.strip():
-        lines += ["", f"Note: {diagnosis.message.strip()}"]
+        lines[-1] += reason
     if diagnosis.violations:
         lines += [
             "",
             "### Violations",
             "",
-            _VIOLATIONS_REDUCED if diagnosis.reduced else _VIOLATIONS_NOT_REDUCED,
+            _VIOLATIONS_REDUCED
+            if diagnosis.reduced
+            else _VIOLATIONS_NOT_REDUCED + reason,
             *_diagnosis_page(diagnosis.violations, offset, _violation, "violations"),
         ]
     if diagnosis.minimum_total_violation is not None:
@@ -1440,9 +1443,9 @@ _VIOLATIONS_REDUCED = (
     "these amounts, is enough for the model to become feasible."
 )
 _VIOLATIONS_NOT_REDUCED = (
-    "The time ran out before this set could be reduced: these are the violations "
-    "of the least total violation found, and some of them may not be needed for "
-    "the model to become feasible."
+    "This set could not be reduced: these are the violations of the least total "
+    "violation found, and some of them may not be needed for the model to become "
+    "feasible."
 )
 _NO_IIS = (
     "No irreducible infeasible subsystem (IIS) was computed: it is computed only "

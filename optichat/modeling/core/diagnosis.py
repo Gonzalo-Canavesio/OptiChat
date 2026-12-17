@@ -13,18 +13,13 @@ from optichat.modeling.core.termination import (
 )
 
 DIAGNOSIS_TIME_LIMIT_SECONDS: float = 60
-"""How long a whole diagnosis may take: every solve gets what remains of it."""
 
 TOLERANCE = 1e-6
-"""A slack or objective at most this is taken as 0."""
 
 MAX_TRIALS_PER_STEP = 7
 """How many candidates each step of the greedy reduction tries at most (K)."""
 
 ViolationSide = Literal["lower", "upper"]
-"""Which bound of a constraint is violated: "lower" when its body falls short of
-its lower bound, "upper" when it exceeds its upper bound. An equality or range
-constraint can be violated on either side."""
 
 
 class Violation(_Frozen):
@@ -32,7 +27,6 @@ class Violation(_Frozen):
     feasible."""
 
     constraint: str
-    """Name of the constraint, one of `ModelStructure.constraints`."""
     index: Index | None
     """The index of the instance; None for a scalar constraint."""
     side: ViolationSide
@@ -45,7 +39,6 @@ class IisMember(_Frozen):
     bound that, together with the other members, makes the model infeasible."""
 
     component: str
-    """Name of the constraint or of the variable."""
     index: Index | None
     """The index of the instance; None for a scalar component."""
     kind: Literal["constraint", "variable_lower_bound", "variable_upper_bound"]
@@ -64,43 +57,65 @@ class Diagnosis(_Frozen):
     """For "relaxable", never empty, in the order of the elastic model's keys;
     empty otherwise."""
     reduced: bool
-    """Whether the greedy reduction finished: `violations` is then the reduced set
-    with the amounts it needs; otherwise (the time ran out first) the solution of
-    the first, unreduced elastic solve."""
+    """Whether the greedy reduction finished; if not, `violations` come from the
+    first elastic solve and `message` says why. False unless "relaxable"."""
     minimum_total_violation: float | None
-    """The total violation of the first elastic solve (its objective): the least
-    that makes the model feasible only when `first_solve_status` is "optimal"
-    (or None); otherwise the least the solver found. None if it is unknown."""
+    """The objective of the first elastic solve, proven minimal only when
+    `first_solve_status` is "optimal" (or None); None unless "relaxable"."""
     iis: tuple[IisMember, ...] | None
-    """An irreducible infeasible subsystem; None when not computed (a solver other
-    than Gurobi, or the IIS failed or ran out of time). Never a reason for
-    "failed"."""
+    """An irreducible infeasible subsystem, or None if not computed. Never a
+    reason for "failed"."""
     message: str = ""
+    """Why a "failed" diagnosis failed, or why a "relaxable" one is not reduced
+    (empty if saved before this was recorded); empty otherwise."""
     first_solve_status: TerminationCondition | None = None
-    """How the first elastic solve, whose objective is `minimum_total_violation`,
-    ended: "optimal" proves it is the minimum; "limitReachedFeasible" means the
-    time limit cut the solver short; "feasible" that it finished without proving
-    it. None when there is no total violation, or for a diagnosis saved before
-    this was recorded (then taken as the minimum, as it was shown)."""
+    """How the first elastic solve ended; None unless "relaxable", or for a
+    diagnosis saved before this was recorded (then taken as optimal)."""
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if self.status == "relaxable" and not self.violations:
+        if self.status == "relaxable":
+            self._check_relaxable()
+        else:
+            self._check_unrelaxable()
+        return self
+
+    def _check_relaxable(self) -> None:
+        if not self.violations:
             raise ValueError("A relaxable diagnosis needs at least one violation.")
-        if self.status != "relaxable" and self.violations:
+        if self.minimum_total_violation is None:
+            raise ValueError("A relaxable diagnosis needs its minimum total violation.")
+        status = self.first_solve_status
+        if status is not None and not has_solution(status):
+            raise ValueError(
+                "A relaxable diagnosis needs a first solve with a solution, not "
+                f"{status}."
+            )
+        if self.reduced and self.message:
+            raise ValueError("A reduced diagnosis has no message.")
+
+    def _check_unrelaxable(self) -> None:
+        if self.violations:
             raise ValueError(f"A {self.status} diagnosis has no violations.")
+        if self.reduced:
+            raise ValueError(f"A {self.status} diagnosis is not reduced.")
+        if self.minimum_total_violation is not None:
+            raise ValueError(
+                f"A {self.status} diagnosis has no minimum total violation."
+            )
+        if self.first_solve_status is not None:
+            raise ValueError(f"A {self.status} diagnosis has no first solve status.")
         if self.status == "failed" and not self.message:
             raise ValueError("A failed diagnosis needs a message saying why.")
-        return self
+        if self.status == "bounds_conflict" and self.message:
+            raise ValueError("A bounds_conflict diagnosis has no message.")
 
 
 @dataclass(frozen=True)
 class ViolationKey:
-    """One relaxable side of one constraint instance of an elastic model. Frozen,
-    so it can key the weights and slacks."""
+    """One relaxable side of one constraint instance of an elastic model."""
 
     constraint: str
-    """Name of the constraint, one of `ModelStructure.constraints`."""
     index: Index | None
     """The index of the instance; None for a scalar constraint."""
     side: ViolationSide
@@ -118,18 +133,12 @@ class ElasticSolution:
 
 
 class ElasticModel(Protocol):
-    """An elastic copy of a model, built by its language
-    (ModelingLanguage.elastic_model).
-
-    It is built on a copy (the loaded model is never modified), keeps integrality,
-    variable domains and bounds, adds a nonnegative slack to every key and replaces
-    the objective by the weighted sum of the slacks.
-    """
+    """A copy of a model with a nonnegative slack per key and their weighted sum
+    as objective; integrality, variable domains and bounds are kept."""
 
     @property
     def keys(self) -> tuple[ViolationKey, ...]:
-        """One per relaxable side of every active constraint, except the
-        nonbinding ones, in a fixed order."""
+        """One per relaxable side of every active constraint, in a fixed order."""
         ...
 
     def solve(
@@ -137,9 +146,8 @@ class ElasticModel(Protocol):
     ) -> ElasticSolution:
         """Minimize the weighted sum of the slacks within `time_limit` seconds.
 
-        A key with weight w >= 0 is penalized with w (0 frees it); the slack of a
-        key missing from `weights` is fixed to 0. Each call replaces the weights
-        and fixings of the previous one.
+        A weight of 0 frees a key's slack; a key missing from `weights` has its
+        slack fixed to 0. Each call replaces the previous weights.
         """
         ...
 
@@ -149,13 +157,12 @@ def diagnose(
     iis: Callable[[float], tuple[IisMember, ...] | None] | None = None,
     time_limit: float = DIAGNOSIS_TIME_LIMIT_SECONDS,
 ) -> Diagnosis:
-    """Diagnose an infeasible model within `time_limit` seconds.
+    """Diagnose an infeasible model within `time_limit` seconds, including building
+    its elastic model.
 
-    `build_elastic_model` builds its elastic model; building it counts towards the
-    time limit. `iis`, when given, computes an IIS within the seconds it receives,
-    or returns None; it gets what remains after the elastic solves, and any error
-    of it leaves the IIS out. Any error building or solving the elastic model
-    makes the diagnosis "failed" (or unreduced, after the first solve).
+    `iis`, if given, gets the seconds left after the elastic solves; its errors
+    leave the IIS out. Errors of the elastic model make the diagnosis "failed", or
+    unreduced after the first solve.
     """
     deadline = time.monotonic() + time_limit
     try:
@@ -171,7 +178,6 @@ def _diagnose_elastic(elastic: ElasticModel, deadline: float) -> Diagnosis:
     keys = elastic.keys
     order = {key: position for position, key in enumerate(keys)}
 
-    # Phase 1: every slack penalized with weight 1
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return failed_diagnosis(
@@ -197,75 +203,114 @@ def _diagnose_elastic(elastic: ElasticModel, deadline: float) -> Diagnosis:
             "The first elastic solve needed no violation, so the model looks feasible."
         )
 
-    violations = _reduced_violations(elastic, keys, order, phase1, deadline)
+    reduction = _reduced_violations(elastic, keys, order, phase1.slacks, deadline)
+    if isinstance(reduction, str):
+        violations, message = phase1_violations, reduction
+    else:
+        violations, message = reduction, ""
     return Diagnosis(
         status="relaxable",
-        violations=phase1_violations if violations is None else violations,
-        reduced=violations is not None,
+        violations=violations,
+        reduced=not message,
         minimum_total_violation=phase1.objective,
         iis=None,
+        message=message,
         first_solve_status=phase1.termination_condition,
     )
+
+
+_TIME_RAN_OUT = "The time limit ran out before the reduction finished."
 
 
 def _reduced_violations(
     elastic: ElasticModel,
     keys: tuple[ViolationKey, ...],
     order: Mapping[ViolationKey, int],
-    phase1: ElasticSolution,
+    phase1_slacks: Mapping[ViolationKey, float],
     deadline: float,
-) -> tuple[Violation, ...] | None:
+) -> tuple[Violation, ...] | str:
     """The violations of the greedy cover (Chinneck's greedy cover, without duals)
-    with the amounts it needs; None if the time ran out or a solve failed first."""
-    cover: list[ViolationKey] = []
-    slacks = phase1.slacks
-    candidates = [key for key in keys if slacks.get(key, 0.0) > TOLERANCE]
+    with the amounts it needs, or why the reduction stopped first."""
     try:
-        while True:
-            tried = sorted(candidates, key=lambda k: (-slacks[k], order[k]))
-            best: tuple[float, ViolationKey, ElasticSolution] | None = None
-            found = False
-            for candidate in tried[:MAX_TRIALS_PER_STEP]:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return None
-                freed = {*cover, candidate}
-                weights = {key: 0.0 if key in freed else 1.0 for key in keys}
-                trial = elastic.solve(weights, remaining)
-                if (
-                    not has_solution(trial.termination_condition)
-                    or trial.objective is None
-                ):
-                    return None
-                if trial.objective <= TOLERANCE:
-                    cover.append(candidate)
-                    found = True
-                    break
-                if best is None or trial.objective < best[0]:
-                    best = (trial.objective, candidate, trial)
-            if found:
-                break
-            if best is None:
-                return None
-            cover.append(best[1])
-            slacks = best[2].slacks
-            candidates = [
-                key
-                for key in keys
-                if key not in cover and slacks.get(key, 0.0) > TOLERANCE
-            ]
-
-        # Amounts: only the cover may be violated
+        cover = _greedy_cover(elastic, keys, order, phase1_slacks, deadline)
+        if isinstance(cover, str):
+            return cover
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None
+            return _TIME_RAN_OUT
         amounts = elastic.solve(dict.fromkeys(cover, 1.0), remaining)
-    except Exception:
-        return None
+    except Exception as e:
+        return f"A reduction solve failed: {type(e).__name__}: {e}"
     if not has_solution(amounts.termination_condition):
-        return None
+        return (
+            "The solve of the amounts of the reduced set found no solution "
+            f"({amounts.termination_condition})."
+        )
     cover_slacks = {key: amounts.slacks.get(key, 0.0) for key in cover}
-    return _violations(cover_slacks, order) or None
+    violations = _violations(cover_slacks, order)
+    return (
+        violations or "The solve of the amounts of the reduced set needed no violation."
+    )
+
+
+def _greedy_cover(
+    elastic: ElasticModel,
+    keys: tuple[ViolationKey, ...],
+    order: Mapping[ViolationKey, int],
+    slacks: Mapping[ViolationKey, float],
+    deadline: float,
+) -> list[ViolationKey] | str:
+    """The keys whose freeing makes the model feasible, added one per step from
+    the keys violated by the previous step (`slacks` first), or why it stopped."""
+    cover: list[ViolationKey] = []
+    while True:
+        candidates = sorted(
+            (k for k in keys if k not in cover and slacks.get(k, 0.0) > TOLERANCE),
+            key=lambda k: (-slacks[k], order[k]),
+        )
+        step = _greedy_step(
+            elastic, keys, cover, candidates[:MAX_TRIALS_PER_STEP], deadline
+        )
+        if isinstance(step, str):
+            return step
+        candidate, trial_slacks = step
+        cover.append(candidate)
+        if trial_slacks is None:
+            return cover
+        slacks = trial_slacks
+
+
+def _greedy_step(
+    elastic: ElasticModel,
+    keys: tuple[ViolationKey, ...],
+    cover: list[ViolationKey],
+    candidates: list[ViolationKey],
+    deadline: float,
+) -> tuple[ViolationKey, Mapping[ViolationKey, float] | None] | str:
+    """The candidate to add to `cover` and the slacks of the trial freeing both:
+    the first candidate needing no other violation (slacks None), else the one
+    needing the least total violation; or why the step stopped."""
+    best: tuple[float, ViolationKey, Mapping[ViolationKey, float]] | None = None
+    for candidate in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return _TIME_RAN_OUT
+        freed = {*cover, candidate}
+        weights = {key: 0.0 if key in freed else 1.0 for key in keys}
+        trial = elastic.solve(weights, remaining)
+        status = trial.termination_condition
+        if not has_solution(status):
+            return f"A reduction solve found no solution ({status})."
+        if trial.objective is None:
+            return f"A reduction solve gave no objective ({status})."
+        if trial.objective <= TOLERANCE:
+            return candidate, None
+        if best is None or trial.objective < best[0]:
+            best = (trial.objective, candidate, trial.slacks)
+    if best is None:
+        return "The reduction found no further constraint to violate."
+    _, candidate, trial_slacks = best
+    return candidate, trial_slacks
 
 
 def _violations(
